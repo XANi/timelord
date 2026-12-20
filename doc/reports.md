@@ -18,15 +18,15 @@ group_by: [client, ticket]
 ```
 client:a
   ticket:1234
-    installing server        3h 10m
+    installing server        3h10m0s
   (no ticket)
-    monthly maintenance      1h 00m
+    monthly maintenance      1h0m0s
 client:b
   ticket:77
-    installing server        2h 00m
+    installing server        2h0m0s
 (no client)
   (no ticket)
-    mowing the lawn          1h 30m
+    mowing the lawn          1h30m0s
 ```
 
 - **Soft**: the hierarchy exists only in the config. Nothing about it is
@@ -91,6 +91,8 @@ twice.
   (scheduled date, waiting date, deadline) switch over at 00:00 local time;
   see [data-model.md](data-model.md#dates).
 - **No rounding** for now.
+- Durations use the format in [cli.md](cli.md#messages): Go's duration
+  format with days and weeks added, `3h10m0s`.
 
 ## Deleted tasks
 
@@ -105,10 +107,10 @@ should be undeleted, or was really cancelled.
 
 ```
                                 time   deleted
-client:a                      4h 10m    0h 45m
-  installing server           3h 10m
-  monthly maintenance         1h 00m
-  old migration (deleted)               0h 45m
+client:a                     4h10m0s     45m0s
+  installing server          3h10m0s
+  monthly maintenance         1h0m0s
+  old migration (deleted)                45m0s
 ```
 
 ## Calendar

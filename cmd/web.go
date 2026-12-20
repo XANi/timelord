@@ -40,6 +40,7 @@ func webCommand(app *App) *cli.Command {
 		Action: func(ctx context.Context, c *cli.Command) error {
 			log := app.Log
 			defer log.Sync()
+			log.Infof("starting timelord web server, version %s", app.Version)
 			// register internal stats
 			mon.RegisterGcStats()
 

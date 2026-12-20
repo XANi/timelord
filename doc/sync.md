@@ -1,6 +1,9 @@
 # Sync architecture
 
-Status: **design, not implemented yet.**
+Status: **design, not implemented yet.** Hooks already in place in `db`:
+every local change passes an `Op` to the `OpRecorder` inside its
+transaction (a no-op `NopRecorder` for now), and `Reconcile` writes the
+derived operations.
 
 Timelord instances must be able to sync without a network connection between
 them, using only a shared directory (Syncthing, Dropbox/Nextcloud, NFS/SMB share,
@@ -46,7 +49,7 @@ duplicate tasks are defined in [data-model.md](data-model.md).
     outside `[a-z0-9.-]` replaced by `-`, length-limited); the UUID is always
     the fixed-length suffix, so the ID can be split even though hostnames
     contain `-`,
-  - **stored in SQLite and only ever read from there afterwards.** Renaming
+  - **stored in SQLite (`meta` table) and only ever read from there afterwards.** Renaming
     the machine does not change the instance ID, so the instance keeps writing
     to the same directory,
   - never derived from the shared directory,
@@ -96,7 +99,7 @@ duplicate tasks are defined in [data-model.md](data-model.md).
 One JSON object per line, e.g.:
 
 ```json
-{"instance":"<instance-id>","seq":43,"hlc":"<hybrid logical clock>","type":"time_entry.set","id":"<entity uuid>","fields":{"end":"2026-12-20T15:04:05Z"}}
+{"instance":"<instance-id>","seq":43,"hlc":"<hybrid logical clock>","type":"time_entry.set","id":"<entity uuid>","fields":{"end_at":"2026-12-20T15:04:05Z"}}
 ```
 
 - `type` is `<entity>.set`, entity being one of `task`, `tag`, `task_tag`,
@@ -108,7 +111,8 @@ One JSON object per line, e.g.:
   - time entry: hidden everywhere,
   - task tag: the tag is removed from the task,
   - task dependency: the task no longer waits for that task.
-- `fields` carries only changed fields.
+- `fields` carries only changed fields, by column name. Local-only columns
+  (`normalized_name`, `identity_key`, the `meta` table) are never synced.
 
 ## Writing: per event logically, batched physically
 

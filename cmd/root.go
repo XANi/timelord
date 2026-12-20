@@ -8,12 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/XANi/go-yamlcfg"
 	"github.com/XANi/timelord/config"
+	"github.com/XANi/timelord/db"
 	"github.com/urfave/cli/v3"
 	"go.uber.org/zap"
 )
@@ -38,6 +41,9 @@ type App struct {
 	// DBFile is the resolved database path: --db-file flag, then db_file
 	// from config, then the default; its parent directory exists.
 	DBFile string
+	// Now returns the current time; its location is the time zone output
+	// is shown in. Tests replace it.
+	Now func() time.Time
 }
 
 // commandFactory builds a subcommand bound to the shared App.
@@ -52,16 +58,26 @@ func register(f commandFactory) {
 
 // New builds the root command with all registered subcommands.
 func New(opts Options) *cli.Command {
-	app := &App{
+	return newApp(opts).command()
+}
+
+func newApp(opts Options) *App {
+	return &App{
 		Options: opts,
 		Log:     newLogger(false),
+		Now:     time.Now,
 	}
+}
+
+func (app *App) command() *cli.Command {
+	opts := app.Options
 	// errors are reported in Before; here it is only the default shown in help
 	defaultDBFile, _ := config.DefaultDBFile()
 	root := &cli.Command{
-		Name:    "timelord",
-		Usage:   "tracking software",
-		Version: opts.Version,
+		Name:                      "timelord",
+		Usage:                     "tracking software",
+		Version:                   opts.Version,
+		DisableSliceFlagSeparator: true,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "debug",
@@ -79,7 +95,7 @@ func New(opts Options) *cli.Command {
 				app.Log = newLogger(true)
 				app.Log.Debug("debug enabled")
 			}
-			app.Log.Infof("Starting %s version: %s", c.Name, opts.Version)
+			app.Log.Debugf("starting %s version: %s", c.Name, opts.Version)
 			if err := app.loadConfig(); err != nil {
 				return ctx, err
 			}
@@ -90,7 +106,11 @@ func New(opts Options) *cli.Command {
 		},
 	}
 	for _, f := range commands {
-		root.Commands = append(root.Commands, f(app))
+		sub := f(app)
+		// a tag may contain a comma, so repeated flags are never split on
+		// it; urfave/cli takes this setting from the command being run
+		sub.DisableSliceFlagSeparator = true
+		root.Commands = append(root.Commands, sub)
 	}
 	sort.Slice(root.Commands, func(i, j int) bool {
 		return root.Commands[i].Name < root.Commands[j].Name
@@ -138,4 +158,16 @@ func (app *App) resolveDBFile(c *cli.Command) error {
 	}
 	app.Log.Debugf("using database %s", app.DBFile)
 	return nil
+}
+
+// openDB opens the database. writes declares whether the command changes
+// data, which decides when it syncs (doc/sync.md#sync-directory-location-and-timing);
+// sync is not implemented yet, so it is not used.
+func (app *App) openDB(writes bool) (*db.DB, error) {
+	return db.New(db.Config{Path: app.DBFile, Logger: app.Log})
+}
+
+// out is where a command prints its output.
+func out(c *cli.Command) io.Writer {
+	return c.Root().Writer
 }

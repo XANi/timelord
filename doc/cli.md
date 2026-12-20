@@ -1,6 +1,8 @@
 # Command-line interface
 
-Status: **design, not implemented yet.** Only the `web` subcommand exists.
+Status: **partly implemented.** `start`, `stop`, `continue`, `show` and
+`web` exist; the rest of the subcommands table is planned. Sync does not run
+yet.
 
 Terms are defined in [data-model.md](data-model.md). Each subcommand lives
 in its own file in `cmd/`.
@@ -11,7 +13,7 @@ in its own file in `cmd/`.
 |---|---|---|
 | `--debug`, `-d` | | off |
 | `--db-file` | `db_file` | `$XDG_DATA_HOME/timelord/timelord.sqlite3` |
-| `--sync-dir` | `sync_dir` | `sync/` next to the database file |
+| `--sync-dir` (planned) | `sync_dir` | `sync/` next to the database file |
 
 The command line wins over the config file, and the config file wins over
 the default. The config file is `$XDG_CONFIG_HOME/timelord/timelord.yaml`.
@@ -28,7 +30,8 @@ timelord start "installing server" +client:a -t "ticket: 1234"
 ```
 
 - `+<tag>`: an argument starting with `+` is a tag.
-- `--tag <tag>` / `-t <tag>`: repeatable.
+- `--tag <tag>` / `-t <tag>`: repeatable. A comma does not separate tags:
+  `-t "note:a,b"` is one tag.
 - All other arguments form the task name, joined with single spaces.
 - Typo correction and normalization are applied as described in
   [data-model.md](data-model.md#input-typo-correction-interface-only).
@@ -46,7 +49,8 @@ tagged `project:A` existing and another task running:
 $ timelord start taska "+project;a"
 corrected tag "project;a" to "project:a"
 using existing task "TaskA" [project:A]
-stopped "other task" after 1h 20m
+stopped "other task" after 1h20m0s
+started "TaskA" [project:A]
 ```
 
 | Situation | Message |
@@ -57,8 +61,20 @@ stopped "other task" after 1h 20m
 | Input matched a deleted task | `"TaskA" is deleted, started a new task` |
 | Input matched a task stored with a different spelling | `using existing task "TaskA" [project:A]` |
 | Tag that did not exist before | `new tag "client:x"` |
-| Running time entry stopped by `start` | `stopped "<task>" after <duration>` |
+| Running time entry stopped by `start`, `continue` or `stop` | `stopped "<task>" after <duration>` |
+| Time entry started on an existing task | `started "TaskA" [project:A]` |
+| Time entry started on a task created for it | `started new task "TaskA" [project:A]` |
+| `stop` with nothing running | `nothing is running` |
+| `continue` with a time entry running | `"TaskA" [project:A] is already running` |
 | Rejected tag | `invalid tag ":a": empty prefix` |
+
+Messages name a task as `"name" [tag, tag]`, leaving out the brackets when
+it has no tags.
+
+Durations are shown in Go's `time.Duration` format, cut to whole seconds,
+with days (`d`, 24 hours) and weeks (`w`, 7 days) added above hours: `45s`,
+`1h5m0s`, `2d3h0m0s`, `1w0d4h0m0s`. As in Go, every unit below the largest
+one is written out, zeros included.
 
 ## Confirming merges
 
@@ -73,18 +89,168 @@ continue? [y/N]
 
 Without a terminal to ask on, the edit is refused unless `--yes` is given.
 
-## Subcommands (planned)
+## Subcommands
 
-| Command | Does | Writes |
-|---|---|---|
-| `start <name> [tags]` | Starts a time entry; see [data-model.md](data-model.md#starting-a-time-entry). | yes |
-| `stop` | Stops the running time entries. | yes |
-| `edit <task> ...` | Changes a task; may ask to confirm a merge. | yes |
-| `deadlines [--days N]` | Lists overdue and upcoming deadlines; see [reports.md](reports.md#deadlines). | no |
-| `sync [--rebuild \| --repair \| --republish]` | Syncs with the sync directory; see [sync.md](sync.md). | yes |
-| `web` | Runs the web UI. | yes, on its own schedule |
+| Command | Does | Writes | Status |
+|---|---|---|---|
+| `start <name> [tags]` | Starts a time entry; see [data-model.md](data-model.md#starting-a-time-entry). | yes | done |
+| `stop` | Stops the running time entries. | yes | done |
+| `continue` | Starts a new time entry on the task of the last time entry; see below. | yes | done |
+| `show [--template T]` | Shows what is being tracked, or what was tracked last; see below. | no | done |
+| `edit <task> ...` | Changes a task; may ask to confirm a merge. | yes | planned |
+| `deadlines [--days N]` | Lists overdue and upcoming deadlines; see [reports.md](reports.md#deadlines). | no | planned |
+| `sync [--rebuild \| --repair \| --republish]` | Syncs with the sync directory; see [sync.md](sync.md). | yes | planned |
+| `web` | Runs the web UI. | yes, on its own schedule | server only |
 
 Every subcommand declares whether it writes. That decides when it syncs:
 commands that write always sync, read-only ones (reports, showing the running
 time entry) only when the last sync is older than the sync interval. See
 [sync.md](sync.md#sync-directory-location-and-timing).
+In the code, a command declares it when it opens the database
+(`app.openDB(writes)`).
+
+## continue
+
+Starts a new time entry on the task of the last time entry: the running one,
+or else the one that ended last (deleted time entries are ignored).
+
+- If a time entry is running, nothing changes and the command says so.
+- If that task is done or deleted, it works like `start` with the task's name
+  and tags: an active task with the same name and tags is used, or a new one
+  is created and the user is told why.
+- The annotation is not copied; it belongs to the old time entry.
+
+## show
+
+Shows what is being tracked, and when nothing is, what was tracked last. It
+is meant for plain CLI use and as a status line, so the output is a Go
+[text/template](https://pkg.go.dev/text/template). The template is taken
+from `--template`, then `show_template` in the config file, then the
+default. A newline is added when the output does not end with one, so a
+one-line template can be given without `\n`. The template runs once, also
+when there are no time entries at all.
+
+Default output while tracking:
+
+```
+installing server [client:a, urgent]
+started 10:20, running, total 3h10m0s, current 1h5m0s
+```
+
+and when nothing is being tracked (only the first line if there are no time
+entries yet):
+
+```
+no task is being tracked
+last: installing server [client:a, urgent]
+started 10:20, stopped 11:25, total 3h10m0s, current 1h5m0s
+```
+
+For a status line:
+
+```yaml
+# timelord.yaml
+show_template: '{{with .Current}}{{.Name}} {{dur .Duration}}{{else}}idle{{end}}'
+```
+
+| Data | Value |
+|---|---|
+| `.Current` | The running time entry. Empty when no task is being tracked. |
+| `.Last` | The time entry that ran most recently: `.Current` while tracking, otherwise the one that ended last. Empty when there are no time entries. |
+
+Both are empty (nil) rather than blank values, so test them with `with` or
+`if`: `{{.Current.Name}}` fails with an error when nothing is being tracked.
+If several time entries run at once, `.Current` is the latest started one.
+
+Fields of `.Current` and `.Last`:
+
+| Field | Value |
+|---|---|
+| `.Name`, `.Tags`, `.Comment`, `.Deadline`, `.TaskID` | The task. `.Tags` is a list of display spellings. |
+| `.Status` | Shown status, `new` included. |
+| `.Deleted` | Whether the task is deleted. |
+| `.EntryID`, `.Annotation` | The time entry. |
+| `.Start`, `.End` | Go `time.Time` in the local time zone; `.End` is zero while running. |
+| `.Running` | True while the time entry runs. |
+| `.Duration` | Go `time.Duration`: how long this time entry ran, up to now while running. Whole seconds. |
+| `.Total` | Go `time.Duration`, whole seconds: covered time of all the task's time entries, overlaps counted once ([reports.md](reports.md#totals-and-overlapping-time-entries)). |
+
+### Template functions
+
+| Function | Result |
+|---|---|
+| `dur .Duration` | `1h5m0s`, `2d3h0m0s`; see the duration format above |
+| `clock .Start` | `15:04` today, `2006-01-02 15:04` on other days |
+| `join .Tags ", "` | Go's `strings.Join` |
+| `int .Duration.Hours` | A whole number, cut toward zero like Go's `int()`; a duration becomes nanoseconds |
+| `add a b`, `sub a b`, `mul a b`, `div a b`, `mod a b` | `a + b`, `a - b`, `a * b`, `a / b`, `a % b` |
+
+Arithmetic follows Go:
+
+- Two integers give an integer; `div` drops the remainder (`div 7 2` is
+  `3`), and `mod` gives the remainder.
+- A decimal operand gives a decimal result (`div 7.0 2` is `3.5`). `mod`
+  needs integers: convert with `int` first.
+- A duration stays a duration when the result is an integer, so it can be
+  given to `dur`: `dur (sub .Total .Duration)` is the task's time before
+  this time entry, `dur (mul .Duration 2)` twice this time entry.
+- Calls nest with parentheses, innermost first:
+  `mod (int .Duration.Minutes) 60`.
+- Literals written with an exponent are decimals in templates: `60e9` is
+  `60000000000.0`. Write `60000000000` for integer arithmetic.
+- Anything that is not a number, and division by zero, stops the template
+  with an error instead of giving 0.
+
+### Your own time and duration formats
+
+`dur` and `clock` are only shortcuts. `.Start` and `.End` are Go
+[`time.Time`](https://pkg.go.dev/time#Time) values, and `.Duration` and
+`.Total` are Go [`time.Duration`](https://pkg.go.dev/time#Duration) values,
+so a template can call their methods to format them any other way. Method
+calls chain: `.Start.UTC.Format "15:04"`; arguments follow the method name,
+separated by spaces; parentheses group a call whose result is used further:
+`(.Duration.Truncate 60e9).Minutes`.
+
+**Times.** `.Format` takes a layout: Go's reference time,
+`Mon Jan 2 15:04:05 MST 2006`, written the way the result should look.
+Examples for a time entry started on Sunday 2026-12-20 at 09:05:07 in
+Warsaw:
+
+| Template | Output |
+|---|---|
+| `{{.Start.Format "15:04"}}` | `09:05` |
+| `{{.Start.Format "Mon 2 Jan 15:04:05"}}` | `Sun 20 Dec 09:05:07` |
+| `{{.Start.Format "2006-01-02T15:04:05Z07:00"}}` | `2026-12-20T09:05:07+01:00` (RFC 3339) |
+| `{{.Start.UTC.Format "15:04"}}` | `08:05`: in UTC instead of local time |
+| `{{.Start.Unix}}` | `1797753907`: seconds since 1970, for scripts |
+
+Layout parts: `2006` year; `01`, `1`, `Jan`, `January` month; `02`, `2`,
+`_2` day; `Mon`, `Monday` weekday; `15` hour (24-hour clock); `03`, `3`
+hour (12-hour clock) with `PM`; `04` minute; `05` second; `MST`, `-07:00`
+time zone. Anything else is copied as it is. The full list is in the
+[time package](https://pkg.go.dev/time#pkg-constants).
+
+**Durations.** Examples for a time entry that has run 1h5m30s:
+
+| Template | Output |
+|---|---|
+| `{{dur .Duration}}` | `1h5m30s`: Go's format with days and weeks |
+| `{{.Duration}}` | `1h5m30s`: Go's own format, hours are the largest unit (`50h0m0s`, where `dur` gives `2d2h0m0s`) |
+| `{{printf "%.2f" .Duration.Hours}}` | `1.09`: decimal hours, for example for billing |
+| `{{.Duration.Seconds}}` | `3930`: seconds, for scripts |
+| `{{printf "%.0f" (.Duration.Truncate 60e9).Minutes}}` | `65`: whole minutes |
+| `{{.Duration.Round 60e9}}` | `1h6m0s`: rounded to the minute |
+| `{{dur (.Duration.Truncate 60e9)}}` | `1h5m0s`: cut to the minute |
+| `{{printf "%02d:%02d" (int .Duration.Hours) (mod (int .Duration.Minutes) 60)}}` | `01:05`: hours and minutes |
+| `{{printf "%.2f" (mul .Duration.Hours 80)}}` | `87.33`: amount at a rate of 80 per hour |
+| `{{dur (mul .Duration 2)}}` | `2h11m0s`: arithmetic on durations, see [Template functions](#template-functions) |
+
+- `.Hours`, `.Minutes` and `.Seconds` are decimal numbers; `printf` sets how
+  many decimals to show.
+- `Round` and `Truncate` take a duration in nanoseconds: `60e9` is a
+  minute, `900e9` 15 minutes, `3600e9` an hour.
+- The `01:05` example is Go's
+  `fmt.Sprintf("%02d:%02d", int(d.Hours()), int(d.Minutes())%60)` written
+  with the template functions.
+
+The examples are checked by `TestShowOwnFormats` in `cmd/tracking_test.go`.

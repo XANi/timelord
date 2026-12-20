@@ -3,6 +3,17 @@
 Single-user time tracking software: Go CLI (`cmd/`, one file per subcommand) with a web UI
 (`web/`) and a local SQLite database (`db/`).
 
+## Code layout
+
+- `cmd/`: CLI, one file per subcommand, registered from `init()`.
+- `normalize/`: the only implementation of task name and tag normalization,
+  plus the interface-only tag typo correction.
+- `db/`: SQLite models and all reads and writes. Every write goes through a
+  `writer` that records an `Op` for sync in the same transaction.
+- `report/`: figures computed from time entries (covered time), shared by
+  the CLI and the web UI.
+- `web/`: web UI.
+
 ## Architecture docs
 
 Architecture and design notes live in `doc/`. Read the relevant one before

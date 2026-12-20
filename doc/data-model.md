@@ -74,7 +74,8 @@ Avoid synonyms:
   controls visibility: the status stays `waiting` until the user changes it.
 - Dependencies follow `merged_into`, so they still work when a task waited
   for is merged into another. A dependency that ends up pointing at the task
-  itself, because the two tasks were merged, is ignored.
+  itself, because the two tasks were merged, is ignored, and a task whose
+  only dependencies are such leftovers counts as having none when merging.
 - **Dependency cycles** (A waits for B, B waits for A) are rejected when
   entered locally. Sync can still create one, with each half set on a
   different machine. That is shown as a warning on both tasks, not fixed
@@ -195,6 +196,10 @@ Tags of the form `prefix:value` additionally:
 - trim whitespace from the beginning and end of the prefix and of the value,
 - join back as `prefix:value`.
 
+The **stored spelling** shown to the user is the same, minus case folding:
+`  Client :  A  b ` is stored as `Client:A b`, and a task name is stored
+trimmed and with inner whitespace collapsed.
+
 Nothing else is removed. Whitespace inside the value is significant, apart
 from being collapsed like everywhere else:
 
@@ -208,8 +213,9 @@ from being collapsed like everywhere else:
 
 ### Where normalization runs
 
-Normalization is implemented **once** (one function for task names, one for
-tags) and shared by every caller. It is never re-implemented ad hoc. It runs
+Normalization is implemented **once**, in the `normalize` package (`Name`,
+`Tag`, and `DisplayName`/`DisplayTag` for the stored spelling), and shared
+by every caller. It is never re-implemented ad hoc. It runs
 in these places:
 
 1. **Storing and syncing.** It derives tag IDs and task identity keys when a
@@ -257,7 +263,8 @@ the input goes through these steps:
 2. normalization of the name and the tags; empty prefixes or values are
    rejected,
 3. lookup of an **active** task (not done, not deleted) by identity key,
-   following `merged_into`,
+   among tasks not merged into another (a merged task is represented by the
+   task it was merged into),
 4. if one is found, the new time entry goes to that task:
    - `stalled` becomes `open`, and the user is told,
    - `new`, `open`, `waiting` and `scheduled` keep their status,
@@ -317,10 +324,11 @@ merged automatically:
 How merges are recorded and propagated is described in
 [sync.md](sync.md#duplicate-tasks-how-merges-are-recorded).
 
-## Tables (direction, not final)
+## Tables
 
-SQLite only. The Postgres support from the project template has been
-removed.
+Implemented in `db/models.go`. SQLite only; the Postgres support from the
+project template has been removed. There are no foreign key constraints on
+purpose: sync may import a row before the row it refers to.
 
 | Table | Columns | Notes |
 |---|---|---|
@@ -328,19 +336,28 @@ removed.
 | `tags` | id, display name | id derived from the normalized name |
 | `task_tags` | id, task_id, tag_id, deleted | id derived from `(task_id, tag_id)` |
 | `task_dependencies` | id, task_id, depends_on, deleted | the tasks a waiting task waits for; id derived from `(task_id, depends_on)` |
-| `time_entries` | id, task_id, start, end, annotation, deleted | `end` NULL while running, no limit on running entries; UTC |
+| `time_entries` | id, task_id, start_at, end_at, annotation, deleted | `end_at` NULL while running, no limit on running entries; UTC, whole seconds |
+| `meta` | key, value | local only: instance ID, DB schema version |
 
-Go types: `Task`, `Tag`, `TaskTag`, `TaskDependency`, `TimeEntry`.
+Go types: `Task`, `Tag`, `TaskTag`, `TaskDependency`, `TimeEntry`, plus
+`TaskInfo`, a task as the user sees it, with merges resolved and fields
+computed.
 
 The sync columns and tables (per-field HLCs, `oplog`, `sync_state`, schema
 versions) are in [sync.md](sync.md#consequences-for-the-db-schema).
 
-Helper `FindOrCreateTask(name, tags)` does steps 2-5 of Starting a time
-entry. It also reports what happened so the interface can tell the user:
-whether an existing task was used, with which stored spelling, whether it
-was reopened, whether a done or deleted match was skipped, and which tags are
-new.
-Typo correction stays in the interface layer, before this call.
+In `db`:
+- `FindOrCreateTask(name, tags)` does steps 2, 3 and 5 of Starting a time
+  entry,
+- `StartTimeEntry(taskID, at)` does steps 4 (reopening a stalled task), 6
+  and 7,
+- `Start(name, tags, at)` does all of them in one transaction.
+
+They report what happened so the interface can tell the user: whether an
+existing task was used and with which stored spelling, whether it was
+reopened, whether a done or deleted match was skipped, which tags are new,
+and which time entries were stopped. Typo correction
+(`normalize.FixTagTypos`) stays in the interface layer, before these calls.
 
 ## Out of scope
 

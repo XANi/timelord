@@ -13,6 +13,9 @@ type Config struct {
 	Address string `yaml:"address"`
 	// DBFile is the path to the SQLite database file
 	DBFile string `yaml:"db_file"`
+	// ShowTemplate is the Go template `timelord show` prints with
+	// (doc/cli.md#show); empty means the built-in one.
+	ShowTemplate string `yaml:"show_template"`
 }
 
 // DefaultConfigFile returns $XDG_CONFIG_HOME/timelord/timelord.yaml,

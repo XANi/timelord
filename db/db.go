@@ -4,14 +4,13 @@ package db
 import (
 	"fmt"
 	"go.uber.org/zap"
-	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
 type Config struct {
+	// DSN is the SQLite database file path, optionally with query parameters
 	DSN    string
-	DbType string
 	Logger *zap.SugaredLogger
 }
 
@@ -22,16 +21,7 @@ type DB struct {
 }
 
 func New(cfg Config) (*DB, error) {
-	var dbConn *gorm.DB
-	var err error
-	switch cfg.DbType {
-	case "sqlite":
-		dbConn, err = gorm.Open(sqlite.Open(cfg.DSN))
-	case "pgsql":
-		dbConn, err = gorm.Open(postgres.Open(cfg.DSN))
-	default:
-		return nil, fmt.Errorf("db type [%s] not supported", err)
-	}
+	dbConn, err := gorm.Open(sqlite.Open(cfg.DSN))
 	if err != nil {
 		return &DB{}, err
 	}

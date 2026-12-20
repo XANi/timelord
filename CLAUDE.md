@@ -1,0 +1,23 @@
+# timelord
+
+Single-user time tracking software: Go CLI (`cmd/`, one file per subcommand) with a web UI
+(`web/`) and a local SQLite database (`db/`).
+
+## Architecture docs
+
+Architecture and design notes live in `doc/`. Read the relevant one before
+changing the related code, and update it when the design changes.
+
+- `doc/data-model.md`: **terminology** (task, tag, comment, status, deadline,
+  time entry, annotation) and data rules: task states, deleting,
+  normalization (where it runs, input typo correction), duplicate task rules,
+  tables. Use these terms in code, UI and docs, and avoid the synonyms it
+  lists.
+- `doc/reports.md`: tag grouping, totals with overlapping time entries, day
+  boundaries and time zones, deleted tasks in reports, calendar, deadlines.
+- `doc/cli.md`: command-line syntax (tags, options), user-facing messages,
+  merge confirmation, planned subcommands.
+- `doc/sync.md`: offline sync between instances through a shared directory
+  (per-instance append-only operation logs, CRDT merge rules, derived
+  operations, duplicate task merging, versioning, failure handling) and what
+  that requires from the DB schema.

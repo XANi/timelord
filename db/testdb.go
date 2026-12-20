@@ -33,7 +33,6 @@ func DBTestInit(t *testing.T) *DB {
 	dsn = dsn + "?_journal_mode=WAL"
 	db, err := New(Config{
 		DSN:    dsn,
-		DbType: "sqlite",
 		Logger: zaptest.NewLogger(t).Sugar(),
 	})
 

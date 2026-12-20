@@ -1,0 +1,141 @@
+// Package cmd contains the CLI of the application.
+//
+// Every subcommand lives in its own file in this package and registers itself
+// from an init() function via register(); New() picks all of them up.
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"sort"
+
+	"github.com/XANi/go-yamlcfg"
+	"github.com/XANi/timelord/config"
+	"github.com/urfave/cli/v3"
+	"go.uber.org/zap"
+)
+
+// Options are passed from main into the CLI.
+type Options struct {
+	Version string
+	// WebFS is the filesystem containing the static/ and templates/ directories
+	// embedded into the binary
+	WebFS fs.FS
+}
+
+// App holds state shared between all subcommands.
+// Fields are populated in the root command's Before hook, so subcommands
+// must only access them when their Action runs, not when they are built.
+type App struct {
+	Options
+	Log    *zap.SugaredLogger
+	Config config.Config
+	// ConfigFile is the path config was loaded from (it might not exist)
+	ConfigFile string
+	// DBFile is the resolved database path: --db-file flag, then db_file
+	// from config, then the default; its parent directory exists.
+	DBFile string
+}
+
+// commandFactory builds a subcommand bound to the shared App.
+type commandFactory func(app *App) *cli.Command
+
+var commands []commandFactory
+
+// register adds a subcommand; call it from init() in the subcommand's file.
+func register(f commandFactory) {
+	commands = append(commands, f)
+}
+
+// New builds the root command with all registered subcommands.
+func New(opts Options) *cli.Command {
+	app := &App{
+		Options: opts,
+		Log:     newLogger(false),
+	}
+	// errors are reported in Before; here it is only the default shown in help
+	defaultDBFile, _ := config.DefaultDBFile()
+	root := &cli.Command{
+		Name:    "timelord",
+		Usage:   "tracking software",
+		Version: opts.Version,
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:    "debug",
+				Aliases: []string{"d"},
+				Usage:   "enable debug logs",
+			},
+			&cli.StringFlag{
+				Name:  "db-file",
+				Value: defaultDBFile,
+				Usage: "path to the database file; overrides db_file from config",
+			},
+		},
+		Before: func(ctx context.Context, c *cli.Command) (context.Context, error) {
+			if c.Bool("debug") {
+				app.Log = newLogger(true)
+				app.Log.Debug("debug enabled")
+			}
+			app.Log.Infof("Starting %s version: %s", c.Name, opts.Version)
+			if err := app.loadConfig(); err != nil {
+				return ctx, err
+			}
+			if err := app.resolveDBFile(c); err != nil {
+				return ctx, err
+			}
+			return ctx, nil
+		},
+	}
+	for _, f := range commands {
+		root.Commands = append(root.Commands, f(app))
+	}
+	sort.Slice(root.Commands, func(i, j int) bool {
+		return root.Commands[i].Name < root.Commands[j].Name
+	})
+	return root
+}
+
+// loadConfig creates the config directory and loads the config file if it exists.
+func (app *App) loadConfig() error {
+	cfgFile, err := config.DefaultConfigFile()
+	if err != nil {
+		return err
+	}
+	app.ConfigFile = cfgFile
+	if err := config.EnsureParentDir(cfgFile); err != nil {
+		return err
+	}
+	if _, err := os.Stat(cfgFile); errors.Is(err, os.ErrNotExist) {
+		app.Log.Debugf("config file %s not found, using defaults", cfgFile)
+		return nil
+	}
+	if err := yamlcfg.LoadConfig([]string{cfgFile}, &app.Config); err != nil {
+		return fmt.Errorf("error loading config %s: %w", cfgFile, err)
+	}
+	app.Log.Debugf("loaded config from %s", cfgFile)
+	return nil
+}
+
+// resolveDBFile picks the database path and creates its directory.
+func (app *App) resolveDBFile(c *cli.Command) error {
+	switch {
+	case c.IsSet("db-file"):
+		app.DBFile = c.String("db-file")
+	case app.Config.DBFile != "":
+		app.DBFile = app.Config.DBFile
+	default:
+		dbFile, err := config.DefaultDBFile()
+		if err != nil {
+			return err
+		}
+		app.DBFile = dbFile
+	}
+	if err := config.EnsureParentDir(app.DBFile); err != nil {
+		return err
+	}
+	app.Log.Debugf("using database %s", app.DBFile)
+	return nil
+}

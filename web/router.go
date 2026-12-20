@@ -78,7 +78,7 @@ func New(cfg Config, webFS fs.FS) (backend *WebBackend, err error) {
 	})
 	r.GET("/", func(c *gin.Context) {
 		c.HTML(http.StatusOK, "index.tmpl", gin.H{
-			"title": c.Request.RemoteAddr,
+			"title": "timelord",
 		})
 	})
 	r.NoRoute(func(c *gin.Context) {

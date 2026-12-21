@@ -40,6 +40,37 @@ timelord start "installing server" +client:a -t "ticket: 1234"
   sees it when the tag is quoted (`"+project;a"`). In practice it matters
   most in the web UI.
 
+## Times and durations
+
+Options that take a time (`start --from`, `--to`) accept, in the local time
+zone:
+
+| Input | Means |
+|---|---|
+| `now` | now |
+| `4h ago`, `1h30m ago`, `90m ago`, `2d ago` | a duration before now |
+| `15:04`, `15:04:05` | that time today |
+| `today 15:04`, `yesterday 15:04` | that time on that day |
+| `2006-01-02 15:04`, `2006-01-02 15:04:05` | that date and time; `T` may replace the space |
+| `2006-01-02T15:04:05+01:00` | RFC 3339, in its own time zone |
+
+- A time of day is always today's, never yesterday's: at 09:00, `22:00` is
+  later today, so `--from 22:00` is refused as being in the future, with a
+  hint to write `yesterday 22:00`.
+- Times are cut to whole seconds.
+
+Durations are shown in Go's `time.Duration` format, cut to whole seconds,
+with days (`d`, 24 hours) and weeks (`w`, 7 days) added above hours: `45s`,
+`1h5m0s`, `2d3h0m0s`, `1w0d4h0m0s`. As in Go, every unit below the largest
+one is written out, zeros included.
+
+Durations given as input (`4h ago`) use the same units and may leave units
+out or use decimals: `90m`, `1h30m`, `1h 30m`, `1.5h`, `2d`, `1w2d`.
+Units below seconds are not accepted. A day is always 24 hours.
+
+Parsing and formatting live in the `timespec` package, shared with the web
+UI.
+
 ## Messages
 
 Commands that interpret the user's input say so. For example, with `TaskA`
@@ -58,23 +89,25 @@ started "TaskA" [project:A]
 | Tag typo corrected | `corrected tag "project;a" to "project:a"` |
 | Stalled task reopened by `start` | `reopened "TaskA" (was stalled)` |
 | Input matched a done task | `"TaskA" is done, started a new task` |
-| Input matched a deleted task | `"TaskA" is deleted, started a new task` |
+| Past time (`--to`) outside the days of a done task | `"TaskA" is done (2026-12-01 to 2026-12-05), added the time entry to a new task` |
+| Input matched a deleted task | `"TaskA" is deleted, started a new task` (with `--to`: `..., added the time entry to a new task`) |
 | Input matched a task stored with a different spelling | `using existing task "TaskA" [project:A]` |
 | Tag that did not exist before | `new tag "client:x"` |
 | Running time entry stopped by `start`, `continue` or `stop` | `stopped "<task>" after <duration>` |
 | Time entry started on an existing task | `started "TaskA" [project:A]` |
 | Time entry started on a task created for it | `started new task "TaskA" [project:A]` |
+| Time entry started in the past (`start --from`) | `started "TaskA" [project:A] at 10:15` |
+| Finished time entry added (`start --from --to`) | `added 1h0m0s to "TaskA" [project:A], 10:00 to 11:00`, or `added ... to new task ...`, or `added ... to done task ...` |
+| The new time entry overlaps another one | `overlaps time entry of "other" [a], 09:00 to 10:30`, or `..., 09:00 still running` |
+| Time given in the future | `--from "22:00" is in the future; for yesterday write "yesterday 22:00"` |
 | `stop` with nothing running | `nothing is running` |
 | `continue` with a time entry running | `"TaskA" [project:A] is already running` |
 | Rejected tag | `invalid tag ":a": empty prefix` |
 
 Messages name a task as `"name" [tag, tag]`, leaving out the brackets when
-it has no tags.
-
-Durations are shown in Go's `time.Duration` format, cut to whole seconds,
-with days (`d`, 24 hours) and weeks (`w`, 7 days) added above hours: `45s`,
-`1h5m0s`, `2d3h0m0s`, `1w0d4h0m0s`. As in Go, every unit below the largest
-one is written out, zeros included.
+it has no tags. Times in messages are `15:04` on today's date and
+`2006-01-02 15:04` on other days; durations are in the format described in
+[Times and durations](#times-and-durations).
 
 ## Confirming merges
 
@@ -93,7 +126,7 @@ Without a terminal to ask on, the edit is refused unless `--yes` is given.
 
 | Command | Does | Writes | Status |
 |---|---|---|---|
-| `start <name> [tags]` | Starts a time entry; see [data-model.md](data-model.md#starting-a-time-entry). | yes | done |
+| `start [--from T [--to T]] <name> [tags]` | Starts a time entry, now or in the past, or adds a finished one; see below. | yes | done |
 | `stop` | Stops the running time entries. | yes | done |
 | `continue` | Starts a new time entry on the task of the last time entry; see below. | yes | done |
 | `show [--template T]` | Shows what is being tracked, or what was tracked last; see below. | no | done |
@@ -108,6 +141,33 @@ time entry) only when the last sync is older than the sync interval. See
 [sync.md](sync.md#sync-directory-location-and-timing).
 In the code, a command declares it when it opens the database
 (`app.openDB(writes)`).
+
+## start
+
+```
+timelord start installing server +client:a                     # now
+timelord start --from "30m ago" installing server +client:a    # since 30 minutes ago
+timelord start --from "yesterday 14:00" --to "yesterday 16:30" installing server +client:a
+```
+
+- Without options it starts a time entry now; see
+  [data-model.md](data-model.md#starting-a-time-entry) for how the task is
+  found and what happens to the running time entry.
+- `--from` starts it at that past time instead. Running time entries are
+  stopped at that time, and the new one keeps running.
+- `--from` with `--to` adds a finished time entry and changes nothing else:
+  the running time entry keeps running and the task's status stays as it
+  is. The time entry goes to the newest task with this name and tags that
+  has time on the same days, even a done one; otherwise to the active task,
+  otherwise to a new task. See
+  [data-model.md](data-model.md#which-task-gets-past-time).
+- Days end at `day_end` from the config file (`"06:00"`, default midnight;
+  see [reports.md](reports.md#days)), in the machine's time zone.
+- `--from` alone follows the rules of starting a time entry: a done task
+  gets a new task, as the time entry keeps running.
+- `--to` without `--from`, times in the future, and a `--to` that is not
+  after `--from` are refused.
+- Other time entries that overlap the new one are listed.
 
 ## continue
 
@@ -179,7 +239,7 @@ Fields of `.Current` and `.Last`:
 
 | Function | Result |
 |---|---|
-| `dur .Duration` | `1h5m0s`, `2d3h0m0s`; see the duration format above |
+| `dur .Duration` | `1h5m0s`, `2d3h0m0s`; see [Times and durations](#times-and-durations) |
 | `clock .Start` | `15:04` today, `2006-01-02 15:04` on other days |
 | `join .Tags ", "` | Go's `strings.Join` |
 | `int .Duration.Hours` | A whole number, cut toward zero like Go's `int()`; a duration becomes nanoseconds |

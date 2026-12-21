@@ -190,35 +190,6 @@ func TestTaskArgs(t *testing.T) {
 	}, corrections)
 }
 
-func TestFormatDuration(t *testing.T) {
-	// below a day it is Go's format, cut to whole seconds
-	for _, d := range []time.Duration{
-		time.Second, 59 * time.Second, time.Minute, 65*time.Minute + 30*time.Second,
-		time.Hour, 23*time.Hour + 59*time.Minute + 59*time.Second, -5 * time.Minute,
-	} {
-		assert.Equal(t, d.String(), formatDuration(d))
-	}
-	day := 24 * time.Hour
-	for _, tc := range []struct {
-		d    time.Duration
-		want string
-	}{
-		{0, "0s"},
-		{999 * time.Millisecond, "0s"},
-		{90*time.Second + 500*time.Millisecond, "1m30s"},
-		{day, "1d0h0m0s"},
-		{day + 2*time.Hour + 5*time.Second, "1d2h0m5s"},
-		{7*day - time.Second, "6d23h59m59s"},
-		{7 * day, "1w0d0h0m0s"},
-		{17*day + 4*time.Hour + 5*time.Minute + 6*time.Second, "2w3d4h5m6s"},
-		{-(day + 30*time.Minute), "-1d0h30m0s"},
-		{-(7*day + time.Second), "-1w0d0h0m1s"},
-		{365 * day, "52w1d0h0m0s"},
-	} {
-		assert.Equal(t, tc.want, formatDuration(tc.d), tc.d.String())
-	}
-}
-
 func TestFormatClock(t *testing.T) {
 	warsaw, err := time.LoadLocation("Europe/Warsaw")
 	require.NoError(t, err)
@@ -279,4 +250,99 @@ func TestShowTemplateArithmeticErrors(t *testing.T) {
 	assert.ErrorContains(t, err, "mod needs integers, convert with int first")
 	_, err = tc.run("show", "--template", "{{with .Current}}{{add .Name 1}}{{end}}")
 	assert.ErrorContains(t, err, `add: a (string) is not a number`)
+}
+
+func TestStartFromTo(t *testing.T) {
+	tc := newTestCLI(t)
+	tc.at("09:00").ok("start", "current", "+a")
+	current := `{{with .Current}}{{.Name}} {{clock .Start}}{{else}}idle{{end}}`
+
+	// a finished time entry leaves the running one alone
+	assert.Equal(t,
+		"new tag \"b\"\n"+
+			"added 1h0m0s to new task \"past\" [b], 10:00 to 11:00\n"+
+			"overlaps time entry of \"current\" [a], 09:00 still running\n",
+		tc.at("12:00").ok("start", "--from", "10:00", "--to", "11:00", "past", "+b"))
+	assert.Equal(t, "current 09:00\n", tc.ok("show", "--template", current))
+	assert.Equal(t,
+		"added 1h0m0s to \"past\" [b], 10:30 to 11:30\n"+
+			"overlaps time entry of \"current\" [a], 09:00 still running\n"+
+			"overlaps time entry of \"past\" [b], 10:00 to 11:00\n",
+		tc.ok("start", "past", "+b", "--from", "1h30m ago", "--to", "30m ago"))
+	assert.Equal(t,
+		"added 2h0m0s to new task \"night\", 2026-12-19 23:00 to 01:00\n",
+		tc.ok("start", "--from", "yesterday 23:00", "--to", "2026-12-20 01:00", "night"))
+
+	// --from alone starts in the past and stops the running one then
+	assert.Equal(t,
+		"stopped \"current\" [a] after 2h45m0s\n"+
+			"started new task \"next\" at 11:45\n",
+		tc.ok("start", "--from", "11:45", "next"))
+	assert.Equal(t, "next 11:45\n", tc.ok("show", "--template", current))
+	// a running time entry that started later is stopped at its own start
+	assert.Equal(t,
+		"stopped \"next\" after 0s\n"+
+			"started new task \"again\" at 11:30\n"+
+			"overlaps time entry of \"current\" [a], 09:00 to 11:45\n",
+		tc.ok("start", "--from", "30m ago", "again"))
+	assert.Equal(t,
+		"stopped \"again\" after 1h0m0s\n"+
+			"started \"again\"\n",
+		tc.at("12:30").ok("start", "--from", "now", "again"), "from now is a plain start")
+
+	for _, c := range []struct {
+		args []string
+		err  string
+	}{
+		{[]string{"--to", "11:00"}, "--to needs --from"},
+		{[]string{"--from", "13:00"}, `--from "13:00" is in the future; for yesterday write "yesterday 13:00"`},
+		{[]string{"--from", "2026-12-21 10:00"}, `--from "2026-12-21 10:00" is in the future`},
+		{[]string{"--from", "11:00", "--to", "13:00"}, `--to "13:00" is in the future`},
+		{[]string{"--from", "2h ago", "--to", "3h ago"}, "--to (09:30) must be later than --from (10:30)"},
+		{[]string{"--from", "2h ago", "--to", "2h ago"}, "must be later than --from"},
+		{[]string{"--from", "tomorrow"}, `--from: invalid time "tomorrow"`},
+	} {
+		_, err := tc.run(append([]string{"start"}, append(c.args, "x")...)...)
+		assert.ErrorContains(t, err, c.err, "%v", c.args)
+	}
+	assert.Equal(t, "again 12:30\n", tc.ok("show", "--template", current), "errors change nothing")
+}
+
+func TestStartToDoneTask(t *testing.T) {
+	tc := newTestCLI(t)
+	// far ahead, so tasks created while the test runs are older than their
+	// time entries
+	tc.now = time.Date(2099, 6, 10, 10, 0, 0, 0, time.UTC)
+	tc.writeConfig("day_end: \"06:00\"\n")
+	done := func(name string) {
+		tc.ok("start", "--from", "yesterday 08:00", "--to", "yesterday 09:00", name, "+client:a")
+		tc.withDB(func(d *db.DB) {
+			tasks, err := d.ListTasks(db.TaskFilter{})
+			require.NoError(t, err)
+			for _, task := range tasks {
+				if task.Name == name {
+					_, err = d.SetTaskStatus(task.ID, db.StatusDone, false)
+					require.NoError(t, err)
+				}
+			}
+		})
+	}
+
+	done("report")
+	assert.Equal(t,
+		"added 1h0m0s to done task \"report\" [client:a], 03:00 to 04:00\n",
+		tc.ok("start", "--from", "03:00", "--to", "04:00", "report", "+client:a"),
+		"before the day end, so the same day as the done task's time")
+
+	done("audit")
+	out := tc.ok("start", "--from", "07:00", "--to", "08:00", "audit", "+client:a")
+	assert.Regexp(t,
+		`^"audit" is done \(\d{4}-\d\d-\d\d to 2099-06-09\), added the time entry to a new task
+added 1h0m0s to "audit" \[client:a\], 07:00 to 08:00
+$`, out)
+
+	tc.writeConfig("day_end: 6am\n")
+	_, err := tc.run("start", "--from", "07:00", "--to", "08:00", "audit", "+client:a")
+	assert.ErrorContains(t, err, `day_end in `)
+	assert.ErrorContains(t, err, `invalid time of day "6am", expected HH:MM`)
 }

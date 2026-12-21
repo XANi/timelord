@@ -78,6 +78,36 @@ func (d *DB) Start(name string, tags []string, at time.Time) (*FindResult, *Star
 	return find, start, nil
 }
 
+// AddTimeEntry adds a finished time entry, for time spent in the past, to
+// the task with this name and tags that has time on the same days, a done
+// one included; otherwise to the active task, or to a new task
+// (doc/data-model.md#adding-past-time). days says where days begin and end.
+// Running time entries and the task's status are left as they are.
+func (d *DB) AddTimeEntry(name string, tags []string, start, end time.Time, days Days) (*FindResult, *TimeEntry, error) {
+	start, end = dbTime(start), dbTime(end)
+	if end.Before(start) {
+		return nil, nil, ErrEndBeforeStart
+	}
+	var find *FindResult
+	entry := &TimeEntry{ID: newID(), Start: start, End: &end}
+	err := d.write(func(w *writer) error {
+		var err error
+		if find, err = w.findForPast(name, tags, start, end, days); err != nil {
+			return err
+		}
+		entry.TaskID = find.Task.ID
+		if err := w.create(EntityTimeEntry, entry.ID, entry, timeEntryFields(entry)); err != nil {
+			return err
+		}
+		find.Task, err = loadTaskInfo(w.tx, find.Task.ID)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return find, entry, nil
+}
+
 // StartTimeEntry starts a time entry on an existing task at the given time,
 // stopping every running time entry. A stalled task is reopened; other
 // statuses are left as they are.

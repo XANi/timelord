@@ -1,6 +1,7 @@
 # Data model and terminology
 
-Status: **design, not implemented yet.**
+Status: **implemented** in `db/` and `normalize/`, except what depends on
+sync ([sync.md](sync.md)).
 
 Timelord is time tracking for **one person**, both for home use and as a small
 contractor. This document is the authoritative definition of its terms and
@@ -86,7 +87,8 @@ Avoid synonyms:
 - **Starting time never reopens a `done` task.** Starting time with a done
   task's name and tags creates a new task instead, so work that repeats (the same task
   every month, started again from shell history) gets a fresh task each time.
-  Done tasks never count as duplicates.
+  Done tasks never count as duplicates. Past time can still be added to a
+  done task, which stays done (see Adding past time).
 - **Starting time** on a `stalled` task sets it back to `open`. On `waiting`
   and `scheduled` tasks it does not change the status. See Starting a time
   entry.
@@ -271,13 +273,62 @@ the input goes through these steps:
 5. if none is found, a new task is created with the spelling as entered, and
    new tags are announced. If a done or deleted task matched, the user is
    told that a new task was created instead,
-6. every running time entry is stopped at the new start time,
+6. every running time entry is stopped at the new start time, or at its
+   own start if that is later (leaving it empty, which the CLI reports as
+   `stopped ... after 0s`),
 7. the new time entry is created, running.
 
 If the existing task is stored with a different spelling than the user typed,
 the user is told which task was used, with its stored spelling. The stored
 spelling of the task and its tags is **not** changed by input; respelling is
 an explicit rename. The exact CLI output is in [cli.md](cli.md#messages).
+
+## Adding past time
+
+Time that was not tracked when it was spent can be added afterwards
+(`timelord start --from ... [--to ...]`, see [cli.md](cli.md#start)):
+
+- **Start only** (`--from`): exactly like starting a time entry, at a past
+  time. Running time entries are stopped at that time, a stalled task is
+  reopened, and the new time entry keeps running. This is for "I switched to
+  this task half an hour ago".
+- **Start and end** (`--from` and `--to`): a finished time entry. Nothing
+  else changes: running time entries keep running and the task's status
+  stays as it is, done and stalled included. The task is chosen by its
+  days (below).
+- **Overlaps** with other time entries are allowed, as everywhere; the CLI
+  lists them right away so a mistake can be fixed.
+- The interface refuses times in the future and an end that is not after
+  the start.
+
+### Which task gets past time
+
+Work that repeats gets a new task each time (see Status), so the same name
+and tags can belong to several tasks, most of them done. A finished time
+entry goes to the task that was current on its days:
+
+1. **A task's days** run from the day it was created, or the day of its
+   first time entry if that is earlier, to the day of its last time entry
+   (the day it was created when it has none). Creation only moves the start:
+   a task created today by adding time to yesterday ends yesterday. For an
+   active task (not done), or one with a running time entry, they have no
+   end. Days follow `day_end` and the time zone, as in reports (see
+   [reports.md](reports.md#days)); a time entry ending exactly at the day end
+   has no time on the next day. The creation time is the one in the task's
+   UUIDv7 ID, which is the same on every instance.
+2. Among the tasks with the same name and tags, not deleted, the **newest
+   whose days overlap the days of the new time entry** gets it, done or not.
+   Example: a task created on 2026-12-01 whose last time entry ended on
+   2026-12-31 at 08:00 gets a time entry from 2026-12-31 12:00. Two tasks
+   with overlapping days, as when two instances were out of sync for a few
+   days, are both candidates; the newer one (higher ID) wins.
+3. Otherwise the **active task** gets it, extending its days backwards. A new
+   task would be its duplicate.
+4. Otherwise **a new task** is created. The user is told that the done task
+   was not used, with its days, or that the matching task is deleted. This
+   is the case for time after the last day of a done task.
+
+Deleted tasks never get past time, like when starting a time entry.
 
 ## Editing tasks
 
@@ -351,7 +402,9 @@ In `db`:
   entry,
 - `StartTimeEntry(taskID, at)` does steps 4 (reopening a stalled task), 6
   and 7,
-- `Start(name, tags, at)` does all of them in one transaction.
+- `Start(name, tags, at)` does all of them in one transaction,
+- `AddTimeEntry(name, tags, start, end, days)` adds past time, choosing the
+  task as in Which task gets past time.
 
 They report what happened so the interface can tell the user: whether an
 existing task was used and with which stored spelling, whether it was

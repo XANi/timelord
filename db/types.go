@@ -70,6 +70,72 @@ func (d Date) Before(o Date) bool {
 	return d.Day < o.Day
 }
 
+// maxDate is later than any real date: the end of a range that is still open.
+var maxDate = Date{Year: 9999, Month: time.December, Day: 31}
+
+// DayRange is a range of days, both ends included.
+type DayRange struct{ First, Last Date }
+
+// Overlaps reports whether the two ranges have a day in common.
+func (r DayRange) Overlaps(o DayRange) bool {
+	return !r.Last.Before(o.First) && !o.Last.Before(r.First)
+}
+
+// extend widens r to include o.
+func (r DayRange) extend(o DayRange) DayRange {
+	if o.First.Before(r.First) {
+		r.First = o.First
+	}
+	if r.Last.Before(o.Last) {
+		r.Last = o.Last
+	}
+	return r
+}
+
+func (r DayRange) String() string {
+	if r.First == r.Last {
+		return r.First.String()
+	}
+	return r.First.String() + " to " + r.Last.String()
+}
+
+// Days maps moments to days (doc/reports.md#days): in Location, a day
+// begins at End and is named after the date it begins on. With End 06:00,
+// the day 2026-12-20 runs from 2026-12-20 06:00 to 2026-12-21 06:00. The
+// zero End is midnight; a nil Location means time.Local.
+type Days struct {
+	Location *time.Location
+	End      TimeOfDay
+}
+
+// Of returns the day t falls on.
+func (d Days) Of(t time.Time) Date {
+	loc := d.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	t = t.In(loc)
+	y, m, day := t.Date()
+	if t.Hour() < d.End.Hour || (t.Hour() == d.End.Hour && t.Minute() < d.End.Minute) {
+		day--
+	}
+	return DateOf(time.Date(y, m, day, 12, 0, 0, 0, time.UTC))
+}
+
+// Range returns the days the period from start to end has time on. An end
+// exactly at the end of a day does not reach the next one; a period that
+// ends before it starts is taken the other way round.
+func (d Days) Range(start, end time.Time) DayRange {
+	if end.Before(start) {
+		start, end = end, start
+	}
+	r := DayRange{First: d.Of(start), Last: d.Of(start)}
+	if end.After(start) {
+		r.Last = d.Of(end.Add(-time.Nanosecond))
+	}
+	return r
+}
+
 // Reached reports whether the date has been reached at now: from 00:00 on
 // that date in now's location. The configurable day end is not used.
 func (d Date) Reached(now time.Time) bool {

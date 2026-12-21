@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/XANi/timelord/normalize"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -403,7 +404,8 @@ func parseTags(tags []string) ([]parsedTag, error) {
 // user (doc/cli.md#messages).
 type FindResult struct {
 	Task *TaskInfo
-	// Created is true when no active task matched and a new one was created.
+	// Created is true when no existing task was used and a new one was
+	// created.
 	Created bool
 	// SpellingDiffers is true when an existing task was used whose stored
 	// name or tags are spelled differently than the input.
@@ -411,6 +413,9 @@ type FindResult struct {
 	// Skipped is set when a new task was created although a done or deleted
 	// task with the same name and tags exists (the newest such task).
 	Skipped *Task
+	// SkippedDays are the days of Skipped when it is done and was not used
+	// because the time entry falls outside them (AddTimeEntry only).
+	SkippedDays *DayRange
 	// NewTags are the tags, in display spelling, that no task had before.
 	NewTags []string
 }
@@ -429,24 +434,9 @@ func (d *DB) FindOrCreateTask(name string, tags []string) (*FindResult, error) {
 }
 
 func (w *writer) findOrCreate(name string, rawTags []string) (*FindResult, error) {
-	display, norm := normalize.DisplayName(name), normalize.Name(name)
-	if norm == "" {
-		return nil, ErrEmptyName
-	}
-	tags, err := parseTags(rawTags)
+	in, candidates, err := w.sameIdentity(name, rawTags)
 	if err != nil {
 		return nil, err
-	}
-	norms := make([]string, len(tags))
-	for i, t := range tags {
-		norms[i] = t.norm
-	}
-	key := identityKey(norm, norms)
-
-	// merged tasks are represented by the task they were merged into
-	var candidates []Task
-	if err := w.tx.Where("identity_key = ? AND merged_into IS NULL", key).Order("id").Find(&candidates).Error; err != nil {
-		return nil, fmt.Errorf("looking up task: %w", err)
 	}
 	res := &FindResult{}
 	for i := range candidates {
@@ -455,21 +445,141 @@ func (w *writer) findOrCreate(name string, rawTags []string) (*FindResult, error
 			res.Skipped = c
 			continue
 		}
-		info, err := loadTaskInfo(w.tx, c.ID)
+		return w.useTask(in, c.ID)
+	}
+	return w.createTask(in, res)
+}
+
+// findForPast returns the task for a finished time entry from start to end
+// (doc/data-model.md#adding-past-time): the newest task with this name and
+// tags, done ones included, whose days overlap the days of the time entry,
+// else the active task, else a new one.
+func (w *writer) findForPast(name string, rawTags []string, start, end time.Time, days Days) (*FindResult, error) {
+	in, candidates, err := w.sameIdentity(name, rawTags)
+	if err != nil {
+		return nil, err
+	}
+	entryDays := days.Range(start, end)
+	res := &FindResult{}
+	var match, active *Task
+	for i := range candidates {
+		c := &candidates[i]
+		if c.Deleted {
+			res.Skipped, res.SkippedDays = c, nil
+			continue
+		}
+		taskDays, err := w.taskDays(c, days)
 		if err != nil {
 			return nil, err
 		}
-		res.Task = info
-		res.Skipped = nil
-		res.SpellingDiffers = info.Name != display || !sameTagSpelling(info.Tags, tags)
-		return res, nil
+		if c.Status != StatusDone {
+			active = cmp.Or(active, c) // the oldest, which a merge would keep
+		} else {
+			res.Skipped, res.SkippedDays = c, &taskDays
+		}
+		if taskDays.Overlaps(entryDays) {
+			match = c // candidates are oldest first, so the newest wins
+		}
 	}
+	if match = cmp.Or(match, active); match != nil {
+		return w.useTask(in, match.ID)
+	}
+	return w.createTask(in, res)
+}
 
-	t := &Task{ID: newID(), Name: display, Status: StatusOpen, NormalizedName: norm, IdentityKey: key}
+// taskDays returns the days a task spans: from the day it was created, or of
+// its first time entry if that is earlier, to the day of its last time entry
+// (the day it was created when it has none). Creation never moves the end:
+// a task created today for time added to yesterday ends yesterday. The
+// range of an active task, or of one with a running time entry, has no end.
+func (w *writer) taskDays(root *Task, days Days) (DayRange, error) {
+	created := days.Of(createdAt(root))
+	group, err := mergeGroup(w.tx, root.ID)
+	if err != nil {
+		return DayRange{}, err
+	}
+	var entries []TimeEntry
+	err = w.tx.Select("start_at", "end_at").
+		Where("task_id IN ? AND deleted = ?", groupIDs(group), false).Find(&entries).Error
+	if err != nil {
+		return DayRange{}, fmt.Errorf("reading time entries of task %s: %w", root.ID, err)
+	}
+	r := DayRange{First: created, Last: created}
+	for i, e := range entries {
+		er := DayRange{First: days.Of(e.Start), Last: maxDate}
+		if e.End != nil {
+			er = days.Range(e.Start, *e.End)
+		}
+		if i == 0 {
+			r.Last = er.Last
+		}
+		r = r.extend(er)
+	}
+	if root.Status != StatusDone {
+		r.Last = maxDate
+	}
+	return r, nil
+}
+
+// createdAt returns when a task was created: the time in its UUIDv7 ID,
+// which, unlike the created_at column, is the same on every instance.
+func createdAt(t *Task) time.Time {
+	if id, err := uuid.Parse(t.ID); err == nil && id.Version() == 7 {
+		return time.Unix(id.Time().UnixTime())
+	}
+	return t.CreatedAt
+}
+
+// taskInput is a task name and tags as typed, with their normalized forms.
+type taskInput struct {
+	display, norm string
+	tags          []parsedTag
+	key           string
+}
+
+// sameIdentity normalizes the input and returns the tasks with its identity,
+// oldest first. Merged tasks are represented by the task they were merged
+// into, so they are not returned.
+func (w *writer) sameIdentity(name string, rawTags []string) (*taskInput, []Task, error) {
+	in := &taskInput{display: normalize.DisplayName(name), norm: normalize.Name(name)}
+	if in.norm == "" {
+		return nil, nil, ErrEmptyName
+	}
+	var err error
+	if in.tags, err = parseTags(rawTags); err != nil {
+		return nil, nil, err
+	}
+	norms := make([]string, len(in.tags))
+	for i, t := range in.tags {
+		norms[i] = t.norm
+	}
+	in.key = identityKey(in.norm, norms)
+	var candidates []Task
+	if err := w.tx.Where("identity_key = ? AND merged_into IS NULL", in.key).Order("id").Find(&candidates).Error; err != nil {
+		return nil, nil, fmt.Errorf("looking up task: %w", err)
+	}
+	return in, candidates, nil
+}
+
+// useTask returns the result of matching the input to an existing task.
+func (w *writer) useTask(in *taskInput, id string) (*FindResult, error) {
+	info, err := loadTaskInfo(w.tx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &FindResult{
+		Task:            info,
+		SpellingDiffers: info.Name != in.display || !sameTagSpelling(info.Tags, in.tags),
+	}, nil
+}
+
+// createTask creates a task with the input's spelling and fills in res.
+func (w *writer) createTask(in *taskInput, res *FindResult) (*FindResult, error) {
+	t := &Task{ID: newID(), Name: in.display, Status: StatusOpen, NormalizedName: in.norm, IdentityKey: in.key}
 	if err := w.create(EntityTask, t.ID, t, taskFields(t)); err != nil {
 		return nil, err
 	}
-	for _, tag := range tags {
+	for _, tag := range in.tags {
 		isNew, err := w.addTag(t.ID, tag)
 		if err != nil {
 			return nil, err
@@ -479,6 +589,7 @@ func (w *writer) findOrCreate(name string, rawTags []string) (*FindResult, error
 		}
 	}
 	res.Created = true
+	var err error
 	res.Task, err = loadTaskInfo(w.tx, t.ID)
 	return res, err
 }

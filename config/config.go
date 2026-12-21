@@ -16,6 +16,9 @@ type Config struct {
 	// ShowTemplate is the Go template `timelord show` prints with
 	// (doc/cli.md#show); empty means the built-in one.
 	ShowTemplate string `yaml:"show_template"`
+	// DayEnd is the time of day, "15:04", at which one day ends and the
+	// next begins (doc/reports.md#days); empty means midnight.
+	DayEnd string `yaml:"day_end"`
 }
 
 // DefaultConfigFile returns $XDG_CONFIG_HOME/timelord/timelord.yaml,

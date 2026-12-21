@@ -8,13 +8,15 @@ import (
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/XANi/timelord/timespec"
 )
 
 // templateFuncs are the functions available in user templates
 // (doc/cli.md#template-functions).
 func templateFuncs(now time.Time) template.FuncMap {
 	return template.FuncMap{
-		"dur":   formatDuration,
+		"dur":   timespec.FormatDuration,
 		"clock": func(t time.Time) string { return formatClock(t, now) },
 		"join":  strings.Join,
 		"int":   toInt,

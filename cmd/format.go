@@ -40,44 +40,6 @@ func taskLabel(t *db.TaskInfo) string {
 	return fmt.Sprintf("%q [%s]", t.Name, strings.Join(t.TagNames(), ", "))
 }
 
-// durationUnits are the units of formatDuration, largest first: Go's
-// h, m and s plus days of 24h and weeks of 7 days.
-var durationUnits = []struct {
-	size time.Duration
-	name string
-}{
-	{7 * 24 * time.Hour, "w"},
-	{24 * time.Hour, "d"},
-	{time.Hour, "h"},
-	{time.Minute, "m"},
-	{time.Second, "s"},
-}
-
-// formatDuration shows a duration like Go's time.Duration.String, cut to
-// whole seconds, with weeks and days above hours: "45s", "1h5m0s",
-// "1w2d3h0m0s".
-func formatDuration(d time.Duration) string {
-	d = d.Truncate(time.Second)
-	if d == 0 {
-		return "0s"
-	}
-	var b strings.Builder
-	if d < 0 {
-		b.WriteByte('-')
-		d = -d
-	}
-	started := false
-	for _, u := range durationUnits {
-		n := d / u.size
-		d -= n * u.size
-		if n > 0 || started {
-			fmt.Fprintf(&b, "%d%s", n, u.name)
-			started = true
-		}
-	}
-	return b.String()
-}
-
 // formatClock shows a time in now's time zone: "15:04" on now's date,
 // "2006-01-02 15:04" on any other.
 func formatClock(t, now time.Time) string {

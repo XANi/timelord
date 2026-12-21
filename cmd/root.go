@@ -167,6 +167,20 @@ func (app *App) openDB(writes bool) (*db.DB, error) {
 	return db.New(db.Config{Path: app.DBFile, Logger: app.Log})
 }
 
+// days maps times to days with day_end from the config file, in now's time
+// zone (doc/reports.md#days).
+func (app *App) days(now time.Time) (db.Days, error) {
+	days := db.Days{Location: now.Location()}
+	if app.Config.DayEnd != "" {
+		end, err := db.ParseTimeOfDay(app.Config.DayEnd)
+		if err != nil {
+			return db.Days{}, fmt.Errorf("day_end in %s: %w", app.ConfigFile, err)
+		}
+		days.End = end
+	}
+	return days, nil
+}
+
 // out is where a command prints its output.
 func out(c *cli.Command) io.Writer {
 	return c.Root().Writer

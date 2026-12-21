@@ -87,11 +87,14 @@ twice.
   2026-12-21 06:00. A night shift from 22:00 to 05:00 then counts entirely
   for the day it started.
 - Time entries that cross the day end are **split** between the two days.
+- `day_end` is read from the config file already: it decides which task gets
+  past time (see
+  [data-model.md](data-model.md#which-task-gets-past-time)).
 - The day end only affects how time entries are split into days. Task dates
   (scheduled date, waiting date, deadline) switch over at 00:00 local time;
   see [data-model.md](data-model.md#dates).
 - **No rounding** for now.
-- Durations use the format in [cli.md](cli.md#messages): Go's duration
+- Durations use the format in [cli.md](cli.md#times-and-durations): Go's duration
   format with days and weeks added, `3h10m0s`.
 
 ## Deleted tasks

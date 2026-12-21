@@ -12,6 +12,8 @@ Single-user time tracking software: Go CLI (`cmd/`, one file per subcommand) wit
   `writer` that records an `Op` for sync in the same transaction.
 - `report/`: figures computed from time entries (covered time), shared by
   the CLI and the web UI.
+- `timespec/`: parsing and formatting of times and durations as users write
+  them ("4h ago", "yesterday 15:04", "1w2d3h0m0s").
 - `web/`: web UI.
 
 ## Architecture docs

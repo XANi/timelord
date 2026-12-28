@@ -321,3 +321,27 @@ func TestAddTimeEntrySkipsDeleted(t *testing.T) {
 	assert.True(t, find.Skipped.Deleted)
 	assert.Nil(t, find.SkippedDays)
 }
+
+func TestStopRunningAt(t *testing.T) {
+	d, _ := newTestDB(t)
+	_, a, err := d.Start("a", nil, hours(0))
+	require.NoError(t, err)
+	// a second running time entry, as sync can leave
+	require.NoError(t, d.write(func(w *writer) error {
+		e := &TimeEntry{ID: newID(), TaskID: a.Task.ID, Start: hours(2)}
+		return w.create(EntityTimeEntry, e.ID, e, timeEntryFields(e))
+	}))
+
+	_, err = d.StopRunningAt(func(e TimeEntry) (time.Time, error) { return hours(1), nil })
+	assert.ErrorIs(t, err, ErrEndBeforeStart)
+	run, err := d.RunningTimeEntries()
+	require.NoError(t, err)
+	assert.Len(t, run, 2, "an error stops nothing")
+
+	stopped, err := d.StopRunningAt(func(e TimeEntry) (time.Time, error) { return e.Start.Add(30 * time.Minute), nil })
+	require.NoError(t, err)
+	require.Len(t, stopped, 2)
+	assert.Equal(t, hours(0.5), *stopped[0].End)
+	assert.Equal(t, hours(2.5), *stopped[1].End)
+	assert.Equal(t, a.Task.ID, stopped[0].TaskID)
+}

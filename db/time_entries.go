@@ -150,30 +150,62 @@ func (w *writer) startTimeEntry(taskID string, at time.Time) (*StartResult, erro
 // stopRunning ends every running time entry at the given time, or at its
 // own start if that is later.
 func (w *writer) stopRunning(at time.Time) ([]TimeEntry, error) {
+	return w.stopRunningWith(func(e TimeEntry) (time.Time, error) {
+		if at.Before(e.Start) {
+			return e.Start, nil
+		}
+		return at, nil
+	})
+}
+
+// stopRunningWith ends every running time entry at the time end returns for
+// it. Entries passed to end have TaskID resolved.
+func (w *writer) stopRunningWith(end func(e TimeEntry) (time.Time, error)) ([]TimeEntry, error) {
 	var running []TimeEntry
 	if err := w.tx.Where("end_at IS NULL AND deleted = ?", false).Order("start_at, id").Find(&running).Error; err != nil {
 		return nil, fmt.Errorf("reading running time entries: %w", err)
 	}
+	if err := resolveEntries(w.tx, running); err != nil {
+		return nil, err
+	}
 	for i := range running {
 		e := &running[i]
-		end := at
-		if end.Before(e.Start) {
-			end = e.Start
-		}
-		if err := w.update(EntityTimeEntry, e.ID, map[string]any{"end_at": end}, nil); err != nil {
+		at, err := end(*e)
+		if err != nil {
 			return nil, err
 		}
-		e.End = &end
+		at = dbTime(at)
+		if at.Before(e.Start) {
+			return nil, ErrEndBeforeStart
+		}
+		if err := w.update(EntityTimeEntry, e.ID, map[string]any{"end_at": at}, nil); err != nil {
+			return nil, err
+		}
+		e.End = &at
 	}
-	return running, resolveEntries(w.tx, running)
+	return running, nil
 }
 
-// StopRunning stops every running time entry at the given time.
+// StopRunning stops every running time entry at the given time, or at its
+// own start if that is later.
 func (d *DB) StopRunning(at time.Time) ([]TimeEntry, error) {
 	var stopped []TimeEntry
 	err := d.write(func(w *writer) error {
 		var err error
 		stopped, err = w.stopRunning(dbTime(at))
+		return err
+	})
+	return stopped, err
+}
+
+// StopRunningAt stops every running time entry at the time end returns for
+// it, for stopping in the past. It is one transaction: an error from end, or
+// an end before the time entry's start (ErrEndBeforeStart), stops nothing.
+func (d *DB) StopRunningAt(end func(e TimeEntry) (time.Time, error)) ([]TimeEntry, error) {
+	var stopped []TimeEntry
+	err := d.write(func(w *writer) error {
+		var err error
+		stopped, err = w.stopRunningWith(end)
 		return err
 	})
 	return stopped, err

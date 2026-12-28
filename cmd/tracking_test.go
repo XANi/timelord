@@ -346,3 +346,40 @@ $`, out)
 	assert.ErrorContains(t, err, `day_end in `)
 	assert.ErrorContains(t, err, `invalid time of day "6am", expected HH:MM`)
 }
+
+func TestStopInThePast(t *testing.T) {
+	tc := newTestCLI(t)
+	current := `{{with .Current}}{{.Name}} {{clock .Start}}{{else}}idle, last {{.Last.Name}} {{clock .Last.Start}} to {{clock .Last.End}}{{end}}`
+
+	tc.at("09:00").ok("start", "forgotten")
+	for _, c := range []struct {
+		args []string
+		err  string
+	}{
+		{[]string{"--to", "11:00", "--after", "1h"}, "--to and --after cannot be used together"},
+		{[]string{"--to", "08:30"}, "--to (08:30) is before the running time entry started (09:00)"},
+		{[]string{"--to", "13:00"}, `--to "13:00" is in the future; for yesterday write "yesterday 13:00"`},
+		{[]string{"--after", "4h"}, "--after 4h0m0s is in the future: the time entry started at 09:00 and has run for 3h0m0s"},
+		{[]string{"--after", "0"}, `--after "0" must be longer than 0s`},
+		{[]string{"--after", "-1h"}, `--after "-1h" must be longer than 0s`},
+		{[]string{"--after", "soon"}, "--after: invalid duration"},
+		{[]string{"--to", "later"}, `--to: invalid time "later"`},
+	} {
+		_, err := tc.at("12:00").run(append([]string{"stop"}, c.args...)...)
+		assert.ErrorContains(t, err, c.err, "%v", c.args)
+	}
+	assert.Equal(t, "forgotten 09:00\n", tc.ok("show", "--template", current), "errors change nothing")
+
+	assert.Equal(t, "stopped \"forgotten\" after 1h30m0s, at 10:30\n", tc.ok("stop", "--after", "1h30m"))
+	assert.Equal(t, "idle, last forgotten 09:00 to 10:30\n", tc.ok("show", "--template", current))
+	assert.Equal(t, "nothing is running\n", tc.ok("stop", "--after", "1h"))
+
+	tc.ok("start", "--from", "yesterday 17:00", "overnight")
+	assert.Equal(t, "stopped \"overnight\" after 1h15m0s, at 2026-12-19 18:15\n",
+		tc.ok("stop", "--to", "yesterday 18:15"))
+	tc.at("11:00").ok("start", "again")
+	assert.Equal(t, "stopped \"again\" after 1h0m0s, at 12:00\n", tc.at("13:00").ok("stop", "--to", "1h ago"))
+	tc.ok("start", "plain")
+	assert.Equal(t, "stopped \"plain\" after 30m0s\n", tc.at("13:30").ok("stop"),
+		"without options it stops now and does not say when")
+}

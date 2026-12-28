@@ -102,28 +102,10 @@ func startCommand(app *App) *cli.Command {
 // startTimes parses --from and --to. Both are zero when not given; to is
 // set only together with from.
 func startTimes(c *cli.Command, now time.Time) (from, to time.Time, err error) {
-	parse := func(flag string) (time.Time, error) {
-		s := c.String(flag)
-		if s == "" {
-			return time.Time{}, nil
-		}
-		t, err := timespec.ParseTime(s, now)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("--%s: %w", flag, err)
-		}
-		t = t.Truncate(time.Second)
-		if t.After(now) {
-			if timespec.IsTimeOfDay(s) {
-				return time.Time{}, fmt.Errorf("--%s %q is in the future; for yesterday write \"yesterday %s\"", flag, s, s)
-			}
-			return time.Time{}, fmt.Errorf("--%s %q is in the future", flag, s)
-		}
-		return t, nil
-	}
-	if from, err = parse("from"); err != nil {
+	if from, err = pastTimeFlag(c, "from", now); err != nil {
 		return
 	}
-	if to, err = parse("to"); err != nil {
+	if to, err = pastTimeFlag(c, "to", now); err != nil {
 		return
 	}
 	switch {
@@ -133,6 +115,27 @@ func startTimes(c *cli.Command, now time.Time) (from, to time.Time, err error) {
 		err = fmt.Errorf("--to (%s) must be later than --from (%s)", formatClock(to, now), formatClock(from, now))
 	}
 	return
+}
+
+// pastTimeFlag parses a time option that must not be in the future, cut to
+// whole seconds. It is zero when the option is not given.
+func pastTimeFlag(c *cli.Command, flag string, now time.Time) (time.Time, error) {
+	s := c.String(flag)
+	if s == "" {
+		return time.Time{}, nil
+	}
+	t, err := timespec.ParseTime(s, now)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("--%s: %w", flag, err)
+	}
+	t = t.Truncate(time.Second)
+	if t.After(now) {
+		if timespec.IsTimeOfDay(s) {
+			return time.Time{}, fmt.Errorf("--%s %q is in the future; for yesterday write \"yesterday %s\"", flag, s, s)
+		}
+		return time.Time{}, fmt.Errorf("--%s %q is in the future", flag, s)
+	}
+	return t, nil
 }
 
 // printFind tells which task the input was matched to (doc/cli.md#messages).
@@ -169,7 +172,7 @@ func printStart(w io.Writer, d *db.DB, find *db.FindResult, start *db.StartResul
 	if start.Reopened {
 		fmt.Fprintf(w, "reopened %q (was stalled)\n", start.Task.Name)
 	}
-	if err := printStopped(w, d, start.Stopped, now); err != nil {
+	if err := printStopped(w, d, start.Stopped, now, false); err != nil {
 		return err
 	}
 	at := ""
@@ -181,14 +184,19 @@ func printStart(w io.Writer, d *db.DB, find *db.FindResult, start *db.StartResul
 }
 
 // printStopped names each stopped time entry's task and how long it ran.
-func printStopped(w io.Writer, d *db.DB, stopped []db.TimeEntry, now time.Time) error {
+// showEnd adds when it was stopped, if that was before now.
+func printStopped(w io.Writer, d *db.DB, stopped []db.TimeEntry, now time.Time, showEnd bool) error {
 	for i := range stopped {
 		e := &stopped[i]
 		task, err := d.GetTask(e.TaskID)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "stopped %s after %s\n", taskLabel(task), timespec.FormatDuration(entryDuration(e, now)))
+		at := ""
+		if showEnd && e.End != nil && e.End.Before(now.Truncate(time.Second)) {
+			at = ", at " + formatClock(*e.End, now)
+		}
+		fmt.Fprintf(w, "stopped %s after %s%s\n", taskLabel(task), timespec.FormatDuration(entryDuration(e, now)), at)
 	}
 	return nil
 }

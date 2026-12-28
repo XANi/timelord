@@ -42,8 +42,8 @@ timelord start "installing server" +client:a -t "ticket: 1234"
 
 ## Times and durations
 
-Options that take a time (`start --from`, `--to`) accept, in the local time
-zone:
+Options that take a time (`start --from`, `start --to`, `stop --to`)
+accept, in the local time zone:
 
 | Input | Means |
 |---|---|
@@ -64,7 +64,7 @@ with days (`d`, 24 hours) and weeks (`w`, 7 days) added above hours: `45s`,
 `1h5m0s`, `2d3h0m0s`, `1w0d4h0m0s`. As in Go, every unit below the largest
 one is written out, zeros included.
 
-Durations given as input (`4h ago`) use the same units and may leave units
+Durations given as input (`4h ago`, `stop --after 1h30m`) use the same units and may leave units
 out or use decimals: `90m`, `1h30m`, `1h 30m`, `1.5h`, `2d`, `1w2d`.
 Units below seconds are not accepted. A day is always 24 hours.
 
@@ -94,6 +94,9 @@ started "TaskA" [project:A]
 | Input matched a task stored with a different spelling | `using existing task "TaskA" [project:A]` |
 | Tag that did not exist before | `new tag "client:x"` |
 | Running time entry stopped by `start`, `continue` or `stop` | `stopped "<task>" after <duration>` |
+| Running time entry stopped in the past (`stop --to`, `stop --after`) | `stopped "TaskA" after 1h30m0s, at 10:30` |
+| `stop --to` before the running time entry started | `--to (08:30) is before the running time entry started (09:00)` |
+| `stop --after` reaching past now | `--after 4h0m0s is in the future: the time entry started at 09:00 and has run for 3h0m0s` |
 | Time entry started on an existing task | `started "TaskA" [project:A]` |
 | Time entry started on a task created for it | `started new task "TaskA" [project:A]` |
 | Time entry started in the past (`start --from`) | `started "TaskA" [project:A] at 10:15` |
@@ -127,7 +130,7 @@ Without a terminal to ask on, the edit is refused unless `--yes` is given.
 | Command | Does | Writes | Status |
 |---|---|---|---|
 | `start [--from T [--to T]] <name> [tags]` | Starts a time entry, now or in the past, or adds a finished one; see below. | yes | done |
-| `stop` | Stops the running time entries. | yes | done |
+| `stop [--to T \| --after D]` | Stops the running time entries, now or in the past; see below. | yes | done |
 | `continue` | Starts a new time entry on the task of the last time entry; see below. | yes | done |
 | `show [--template T]` | Shows what is being tracked, or what was tracked last; see below. | no | done |
 | `edit <task> ...` | Changes a task; may ask to confirm a merge. | yes | planned |
@@ -168,6 +171,26 @@ timelord start --from "yesterday 14:00" --to "yesterday 16:30" installing server
 - `--to` without `--from`, times in the future, and a `--to` that is not
   after `--from` are refused.
 - Other time entries that overlap the new one are listed.
+
+## stop
+
+```
+timelord stop                    # now
+timelord stop --to 16:30         # forgot to stop it at 16:30
+timelord stop --to "2h ago"
+timelord stop --after 1h30m      # it ran for 1h30m, then was left running
+```
+
+- Without options it stops every running time entry now.
+- `--to` stops them at that time, given as in
+  [Times and durations](#times-and-durations). It must not be in the future
+  or before a running time entry started.
+- `--after` stops each running time entry when it has run for that
+  duration, counted from its own start. The result must not be in the
+  future.
+- `--to` and `--after` cannot be used together. An error stops nothing,
+  even when several time entries are running.
+- The message says when the time entry was stopped if that was in the past.
 
 ## continue
 

@@ -17,7 +17,7 @@ import (
 // in the config is set.
 const defaultShowTemplate = `{{if not .Current}}no task is being tracked
 {{end}}{{with .Last}}{{if not .Running}}last: {{end}}{{.Name}}{{with .Tags}} [{{join . ", "}}]{{end}}
-started {{clock .Start}}, {{if .Running}}running{{else}}stopped {{clock .End}}{{end}}, total {{dur .Total}}, current {{dur .Duration}}{{end}}`
+started {{clock .Start}}{{if .TaskStart.Before .Start}} [first: {{clock .TaskStart}}]{{end}}, {{if .Running}}running{{else}}stopped {{clock .End}}{{end}}, total {{dur .Total}}, current {{dur .Duration}}{{end}}`
 
 const showHelp = `Prints what is being tracked with a Go text/template
 (https://pkg.go.dev/text/template), taken from --template, then show_template
@@ -36,6 +36,8 @@ Fields of .Current and .Last:
   .Name .Tags .Comment .Status .Deleted .Deadline .TaskID   the task
   .EntryID .Annotation                                      the time entry
   .Start .End       time.Time in local time; .End is zero while running
+  .TaskStart        time.Time the task's first time entry started; the same
+                    as .Start for the task's first time entry
   .Running          true while running
   .Duration         time.Duration this time entry ran, up to now
   .Total            time.Duration of all the task's time entries, overlaps
@@ -45,6 +47,9 @@ Fields of .Current and .Last:
 Functions:
   dur .Duration         Go duration with days and weeks: "1h5m0s", "2d3h0m0s"
   clock .Start          "15:04" today, "2006-01-02 15:04" on other days
+  dayfmt .Start "15:04" "Mon 2 Jan 15:04"
+                        the first layout today, the second on other days
+  isToday .Start        true on today's date: {{if isToday .Start}}...{{end}}
   join .Tags ", "       strings.Join
   int .Duration.Hours   whole number, cut toward zero like Go's int()
   add sub mul div mod   arithmetic: add 1 2, mod (int .Duration.Minutes) 60;
@@ -95,6 +100,8 @@ type showEntry struct {
 	Start   time.Time
 	End     time.Time
 	Running bool
+	// TaskStart is when the task's first time entry started.
+	TaskStart time.Time
 	// Duration is how long this time entry ran, up to now while running.
 	Duration time.Duration
 	// Total is the covered time of all the task's time entries.
@@ -202,12 +209,17 @@ func newShowEntry(d *db.DB, e *db.TimeEntry, now time.Time) (*showEntry, error) 
 		EntryID:    e.ID,
 		Annotation: e.Annotation,
 		Start:      e.Start.In(now.Location()),
+		TaskStart:  e.Start.In(now.Location()),
 		Running:    e.End == nil,
 		Duration:   entryDuration(e, now),
 		Total:      report.Covered(entries, now),
 	}
 	if e.End != nil {
 		s.End = e.End.In(now.Location())
+	}
+	// entries are ordered by start
+	if len(entries) > 0 && entries[0].Start.Before(e.Start) {
+		s.TaskStart = entries[0].Start.In(now.Location())
 	}
 	return s, nil
 }

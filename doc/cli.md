@@ -217,8 +217,11 @@ Default output while tracking:
 
 ```
 installing server [client:a, urgent]
-started 10:20, running, total 3h10m0s, current 1h5m0s
+started 10:20 [first: 2026-12-18 09:00], running, total 3h10m0s, current 1h5m0s
 ```
+
+`[first: ...]` is when the task's first time entry started. It is left out
+when the time entry shown is the task's first.
 
 and when nothing is being tracked (only the first line if there are no time
 entries yet):
@@ -226,7 +229,7 @@ entries yet):
 ```
 no task is being tracked
 last: installing server [client:a, urgent]
-started 10:20, stopped 11:25, total 3h10m0s, current 1h5m0s
+started 10:20 [first: 2026-12-18 09:00], stopped 11:25, total 3h10m0s, current 1h5m0s
 ```
 
 For a status line:
@@ -254,6 +257,7 @@ Fields of `.Current` and `.Last`:
 | `.Deleted` | Whether the task is deleted. |
 | `.EntryID`, `.Annotation` | The time entry. |
 | `.Start`, `.End` | Go `time.Time` in the local time zone; `.End` is zero while running. |
+| `.TaskStart` | Go `time.Time`: when the task's first time entry started. Equal to `.Start` when this is the first; `{{if .TaskStart.Before .Start}}` tells them apart. |
 | `.Running` | True while the time entry runs. |
 | `.Duration` | Go `time.Duration`: how long this time entry ran, up to now while running. Whole seconds. |
 | `.Total` | Go `time.Duration`, whole seconds: covered time of all the task's time entries, overlaps counted once ([reports.md](reports.md#totals-and-overlapping-time-entries)). |
@@ -264,6 +268,8 @@ Fields of `.Current` and `.Last`:
 |---|---|
 | `dur .Duration` | `1h5m0s`, `2d3h0m0s`; see [Times and durations](#times-and-durations) |
 | `clock .Start` | `15:04` today, `2006-01-02 15:04` on other days |
+| `dayfmt .Start "15:04" "Mon 2 Jan 15:04"` | `.Start` in the first layout if it is today, in the second on other days; layouts as in `.Start.Format` (below) |
+| `isToday .Start` | `true` on today's date, for `{{if isToday .Start}}...{{end}}` |
 | `join .Tags ", "` | Go's `strings.Join` |
 | `int .Duration.Hours` | A whole number, cut toward zero like Go's `int()`; a duration becomes nanoseconds |
 | `add a b`, `sub a b`, `mul a b`, `div a b`, `mod a b` | `a + b`, `a - b`, `a * b`, `a / b`, `a % b` |
@@ -283,6 +289,15 @@ Arithmetic follows Go:
   `60000000000.0`. Write `60000000000` for integer arithmetic.
 - Anything that is not a number, and division by zero, stops the template
   with an error instead of giving 0.
+
+"Today" in `clock`, `dayfmt` and `isToday` is the calendar date in the local
+time zone, switching at midnight; `day_end` is not used. `clock .Start` is
+the same as `dayfmt .Start "15:04" "2006-01-02 15:04"`. The default template
+with your own date layout:
+
+```
+started {{dayfmt .Start "15:04" "Mon 2 Jan 15:04"}}, {{if .Running}}running{{else}}stopped {{dayfmt .End "15:04" "Mon 2 Jan 15:04"}}{{end}}, ...
+```
 
 ### Your own time and duration formats
 

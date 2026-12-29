@@ -18,8 +18,15 @@ func templateFuncs(now time.Time) template.FuncMap {
 	return template.FuncMap{
 		"dur":   timespec.FormatDuration,
 		"clock": func(t time.Time) string { return formatClock(t, now) },
-		"join":  strings.Join,
-		"int":   toInt,
+		"dayfmt": func(t time.Time, today, other string) string {
+			if isToday(t, now) {
+				return t.In(now.Location()).Format(today)
+			}
+			return t.In(now.Location()).Format(other)
+		},
+		"isToday": func(t time.Time) bool { return isToday(t, now) },
+		"join":    strings.Join,
+		"int":     toInt,
 		"add": arithmetic("add",
 			func(a, b int64) (int64, error) { return a + b, nil },
 			func(a, b float64) (float64, error) { return a + b, nil }),

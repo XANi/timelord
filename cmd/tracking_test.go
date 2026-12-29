@@ -383,3 +383,31 @@ func TestStopInThePast(t *testing.T) {
 	assert.Equal(t, "stopped \"plain\" after 30m0s\n", tc.at("13:30").ok("stop"),
 		"without options it stops now and does not say when")
 }
+
+func TestShowDayFormat(t *testing.T) {
+	tc := newTestCLI(t)
+	tc.at("10:00").ok("start", "--from", "yesterday 23:30", "x")
+	tc.ok("stop", "--to", "00:15")
+	tpl := `{{with .Last}}{{dayfmt .Start "15:04" "Mon 2 Jan 15:04"}} to {{dayfmt .End "15:04" "Mon 2 Jan 15:04"}}` +
+		` {{isToday .Start}} {{isToday .End}}{{end}}`
+	assert.Equal(t, "Sat 19 Dec 23:30 to 00:15 false true\n", tc.ok("show", "--template", tpl))
+	assert.Equal(t, "no task is being tracked\nlast: x\nstarted 2026-12-19 23:30, stopped 00:15, total 45m0s, current 45m0s\n", tc.ok("show"))
+
+	_, err := tc.run("show", "--template", `{{with .Last}}{{dayfmt .Start "15:04"}}{{end}}`)
+	assert.ErrorContains(t, err, "wrong number of args for dayfmt")
+}
+
+func TestShowTaskStart(t *testing.T) {
+	tc := newTestCLI(t)
+	tc.at("09:00").ok("start", "--from", "yesterday 15:00", "x")
+	assert.Equal(t, "x\nstarted 2026-12-19 15:00, running, total 18h0m0s, current 18h0m0s\n",
+		tc.ok("show"), "the task's first time entry: no [first: ...]")
+	tc.ok("stop", "--to", "yesterday 16:00")
+	tc.at("10:00").ok("start", "x")
+	assert.Equal(t, "x\nstarted 10:00 [first: 2026-12-19 15:00], running, total 1h30m0s, current 30m0s\n",
+		tc.at("10:30").ok("show"))
+	tc.ok("stop")
+	assert.Equal(t, "no task is being tracked\nlast: x\nstarted 10:00 [first: 2026-12-19 15:00], stopped 10:30, total 1h30m0s, current 30m0s\n",
+		tc.ok("show"))
+	assert.Equal(t, "2026-12-19 15:00\n", tc.ok("show", "--template", `{{.Last.TaskStart.Format "2006-01-02 15:04"}}`))
+}

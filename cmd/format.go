@@ -44,10 +44,16 @@ func taskLabel(t *db.TaskInfo) string {
 // "2006-01-02 15:04" on any other.
 func formatClock(t, now time.Time) string {
 	t = t.In(now.Location())
-	if db.DateOf(t) == db.DateOf(now) {
+	if isToday(t, now) {
 		return t.Format("15:04")
 	}
 	return t.Format("2006-01-02 15:04")
+}
+
+// isToday reports whether t is on now's calendar date, in now's time zone.
+// Like task dates, it switches at midnight; day_end is not used.
+func isToday(t, now time.Time) bool {
+	return db.DateOf(t.In(now.Location())) == db.DateOf(now)
 }
 
 // entryDuration is how long a time entry ran, up to now while running.

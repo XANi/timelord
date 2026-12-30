@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/XANi/timelord/db"
+	"github.com/XANi/timelord/report/xlsx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/xuri/excelize/v2"
 )
 
 // testCLI runs commands against a fresh config and database, with a clock
@@ -410,4 +412,76 @@ func TestShowTaskStart(t *testing.T) {
 	assert.Equal(t, "no task is being tracked\nlast: x\nstarted 10:00 [first: 2026-12-19 15:00], stopped 10:30, total 1h30m0s, current 30m0s\n",
 		tc.ok("show"))
 	assert.Equal(t, "2026-12-19 15:00\n", tc.ok("show", "--template", `{{.Last.TaskStart.Format "2006-01-02 15:04"}}`))
+}
+
+func TestReport(t *testing.T) {
+	tc := newTestCLI(t)
+	tc.ok("start", "--from", "2026-12-01 09:00", "--to", "2026-12-01 11:00", "install", "+client:a")
+	tc.ok("start", "--from", "2026-12-02 09:00", "--to", "2026-12-02 09:30", "call", "+client:b")
+	tc.ok("start", "--from", "2026-11-30 09:00", "--to", "2026-11-30 10:00", "november", "+client:a")
+	file := filepath.Join(t.TempDir(), "dec.xlsx")
+
+	assert.Equal(t, "wrote "+file+": 2 tasks, 2h30m0s\n", tc.ok("report", "-o", file), "this month by default")
+	f, err := excelize.OpenFile(file)
+	require.NoError(t, err)
+	v, err := f.GetCellValue(xlsx.SheetByDay, "B2")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-01 to 2026-12-20", v)
+	require.NoError(t, f.Close())
+
+	assert.Equal(t, "wrote "+file+": 1 task, 2h0m0s\n", tc.ok("report", "-o", file, "-t", "client:*", "-x", "client:b"))
+	assert.Equal(t, "wrote "+file+": 1 task, 1h0m0s\n", tc.ok("report", "-o", file, "--month", "2026-11"))
+	assert.Equal(t, "wrote "+file+": 3 tasks, 3h30m0s\n", tc.ok("report", "-o", file, "--from", "2026-11-30", "--to", "yesterday"))
+	assert.Equal(t, "wrote "+file+": 1 task, 1h0m0s\n", tc.ok("report", "-o", file, "--from", "2026-12-01 10:00", "--to", "2026-12-01"))
+	assert.Equal(t, "wrote "+file+": 2 tasks, 2h30m0s\n", tc.ok("report", "-o", file, "--group-by", "client,ticket"))
+	f, err = excelize.OpenFile(file)
+	require.NoError(t, err)
+	rows, err := f.GetRows(xlsx.SheetByDay)
+	require.NoError(t, err)
+	var column []string
+	for _, row := range rows {
+		if len(row) > 0 {
+			column = append(column, row[0])
+		}
+	}
+	assert.Contains(t, column, "2026-12-01 Tue")
+	assert.Contains(t, column, "2026-12-02 Wed")
+	require.NoError(t, f.Close())
+
+	for _, c := range []struct {
+		args []string
+		err  string
+	}{
+		{[]string{"-o", "x.csv"}, `cannot write "x.csv": only .xlsx reports exist so far`},
+		{[]string{"-o", file, "--month", "2026-11", "--from", "2026-11-02"}, "--month cannot be used with --from or --to"},
+		{[]string{"-o", file, "--month", "November"}, `--month: invalid month "November", expected YYYY-MM`},
+		{[]string{"-o", file, "--from", "2026-12-05", "--to", "2026-12-04"}, "--to (2026-12-05 00:00) must be later than --from (2026-12-05 00:00)"},
+		{[]string{"-o", file, "--from", "someday"}, `--from: invalid time "someday"`},
+		{[]string{"-o", file, "-t", ":a"}, "empty prefix"},
+		{[]string{}, `"output" not set`},
+	} {
+		_, err := tc.run(append([]string{"report"}, c.args...)...)
+		assert.ErrorContains(t, err, c.err, "%v", c.args)
+	}
+}
+
+func TestReportBound(t *testing.T) {
+	days := db.Days{Location: time.UTC, End: db.TimeOfDay{Hour: 6}}
+	now := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC) // still 12-19 with day_end 06:00
+	for _, c := range []struct {
+		in   string
+		end  bool
+		want string
+	}{
+		{"2026-12-05", false, "2026-12-05 06:00"},
+		{"2026-12-05", true, "2026-12-06 06:00"},
+		{"today", false, "2026-12-19 06:00"},
+		{"yesterday", true, "2026-12-19 06:00"},
+		{"2026-12-05 10:15", true, "2026-12-05 10:15"},
+		{"2h ago", false, "2026-12-20 01:00"},
+	} {
+		got, err := reportBound(c.in, now, days, c.end)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, got.Format("2006-01-02 15:04"), "%s end=%v", c.in, c.end)
+	}
 }

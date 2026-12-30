@@ -19,6 +19,9 @@ type Config struct {
 	// DayEnd is the time of day, "15:04", at which one day ends and the
 	// next begins (doc/reports.md#days); empty means midnight.
 	DayEnd string `yaml:"day_end"`
+	// GroupBy lists the tag prefixes reports group tasks by, in order
+	// (doc/reports.md#grouping-soft-hierarchy).
+	GroupBy []string `yaml:"group_by"`
 }
 
 // DefaultConfigFile returns $XDG_CONFIG_HOME/timelord/timelord.yaml,

@@ -55,6 +55,11 @@ func DateOf(t time.Time) Date {
 	return Date{Year: y, Month: m, Day: d}
 }
 
+// AddDays returns the date n days later (earlier for negative n).
+func (d Date) AddDays(n int) Date {
+	return DateOf(time.Date(d.Year, d.Month, d.Day+n, 12, 0, 0, 0, time.UTC))
+}
+
 func (d Date) String() string {
 	return fmt.Sprintf("%04d-%02d-%02d", d.Year, d.Month, d.Day)
 }
@@ -120,6 +125,15 @@ func (d Days) Of(t time.Time) Date {
 		day--
 	}
 	return DateOf(time.Date(y, m, day, 12, 0, 0, 0, time.UTC))
+}
+
+// Start returns the moment the day begins.
+func (d Days) Start(day Date) time.Time {
+	loc := d.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	return time.Date(day.Year, day.Month, day.Day, d.End.Hour, d.End.Minute, 0, 0, loc)
 }
 
 // Range returns the days the period from start to end has time on. An end

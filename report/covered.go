@@ -1,5 +1,6 @@
-// Package report computes report figures from time entries
-// (doc/reports.md).
+// Package report builds reports from tasks and time entries
+// (doc/reports.md): the figures and the grouping, independent of the output
+// format. Output formats live in subpackages, such as report/xlsx.
 package report
 
 import (
@@ -14,7 +15,6 @@ import (
 // time entries count up to now. Deleted time entries and time entries that
 // end before they start count as nothing.
 func Covered(entries []db.TimeEntry, now time.Time) time.Duration {
-	type span struct{ start, end time.Time }
 	spans := make([]span, 0, len(entries))
 	for _, e := range entries {
 		if e.Deleted {
@@ -24,10 +24,18 @@ func Covered(entries []db.TimeEntry, now time.Time) time.Duration {
 		if e.End != nil {
 			end = *e.End
 		}
-		if end.After(e.Start) {
-			spans = append(spans, span{e.Start, end})
-		}
+		spans = append(spans, span{e.Start, end})
 	}
+	return covered(spans)
+}
+
+// span is a period of time, [start, end).
+type span struct{ start, end time.Time }
+
+// covered returns the time covered by the spans, overlaps counted once.
+// Spans that end before they start count as nothing.
+func covered(spans []span) time.Duration {
+	spans = slices.DeleteFunc(slices.Clone(spans), func(s span) bool { return !s.end.After(s.start) })
 	if len(spans) == 0 {
 		return 0
 	}

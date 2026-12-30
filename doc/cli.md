@@ -1,7 +1,7 @@
 # Command-line interface
 
-Status: **partly implemented.** `start`, `stop`, `continue`, `show` and
-`web` exist; the rest of the subcommands table is planned. Sync does not run
+Status: **partly implemented.** `start`, `stop`, `continue`, `show`,
+`report` and `web` exist; the rest of the subcommands table is planned. Sync does not run
 yet.
 
 Terms are defined in [data-model.md](data-model.md). Each subcommand lives
@@ -134,6 +134,7 @@ Without a terminal to ask on, the edit is refused unless `--yes` is given.
 | `continue` | Starts a new time entry on the task of the last time entry; see below. | yes | done |
 | `show [--template T]` | Shows what is being tracked, or what was tracked last; see below. | no | done |
 | `edit <task> ...` | Changes a task; may ask to confirm a merge. | yes | planned |
+| `report [--from D] [--to D] [--month M] [-t tag] [-x tag] [--group-by P] -o FILE` | Writes a report; see below. | no | done (.xlsx) |
 | `deadlines [--days N]` | Lists overdue and upcoming deadlines; see [reports.md](reports.md#deadlines). | no | planned |
 | `sync [--rebuild \| --repair \| --republish]` | Syncs with the sync directory; see [sync.md](sync.md). | yes | planned |
 | `web` | Runs the web UI. | yes, on its own schedule | server only |
@@ -352,3 +353,36 @@ time zone. Anything else is copied as it is. The full list is in the
   with the template functions.
 
 The examples are checked by `TestShowOwnFormats` in `cmd/tracking_test.go`.
+
+## report
+
+```
+timelord report -o december.xlsx                         # this month so far
+timelord report --month 2026-11 -t client:a -o a.xlsx
+timelord report --from 2026-12-01 --to 2026-12-15 -t "client:*" -x client:c -o r.xlsx
+timelord report --group-by client,ticket -o r.xlsx
+```
+
+Writes a report of the time spent; see [reports.md](reports.md) for what it
+contains.
+
+- `--from` and `--to` take a day (`2026-12-01`, `today`, `yesterday`),
+  counted whole: `--to 2026-12-15` includes that day. Days end at `day_end`.
+  They also take a time, as in [Times and durations](#times-and-durations),
+  for exact bounds.
+- `--month YYYY-MM` is the whole month, and cannot be combined with
+  `--from` or `--to`. Without any of them the report covers the current
+  month up to the end of today.
+- `-t`/`--tag` keeps only tasks with any of the given tags, `-x`/`--exclude`
+  then leaves out tasks with any of those. Both repeat, and `prefix:*`
+  matches every tag with that prefix (see
+  [reports.md](reports.md#query)).
+- `--group-by` sets the grouping prefixes, repeated or comma separated,
+  instead of `group_by` from the config file.
+- The workbook has the time day by day on its first sheet and the totals
+  on the second; see [reports.md](reports.md#xlsx).
+- `-o`/`--output` is required; the format comes from the extension. Only
+  `.xlsx` exists so far. An existing file is overwritten.
+- It prints `wrote <file>: <n> tasks, <time>`, plus the time of deleted
+  tasks when there is any.
+

@@ -10,8 +10,9 @@ Single-user time tracking software: Go CLI (`cmd/`, one file per subcommand) wit
   plus the interface-only tag typo correction.
 - `db/`: SQLite models and all reads and writes. Every write goes through a
   `writer` that records an `Op` for sync in the same transaction.
-- `report/`: figures computed from time entries (covered time), shared by
-  the CLI and the web UI.
+- `report/`: report queries and data (covered time, grouping, days),
+  independent of the output format and shared by the CLI and the web UI;
+  output formats in subpackages (`report/xlsx/`).
 - `timespec/`: parsing and formatting of times and durations as users write
   them ("4h ago", "yesterday 15:04", "1w2d3h0m0s").
 - `web/`: web UI.

@@ -166,8 +166,8 @@ attached to `scheduled_date`:
   rule in [sync.md](sync.md#derived-operations) keeps only the latest one
   running.
 - **Overlapping time entries** are allowed and stored as they are. Reports
-  count overlapping time once and highlight the overlap, so a forgotten timer
-  can be noticed and corrected. See [reports.md](reports.md#totals-and-overlapping-time-entries).
+  count overlapping time once and highlight overlaps between time entries of
+  the same task, so a forgotten timer can be noticed and corrected. See [reports.md](reports.md#totals-and-overlapping-time-entries).
 - A time entry whose `end` is before its `start` is flagged in the UI and
   not "fixed" automatically. It can happen when the start and the end are
   edited on different machines.

@@ -16,8 +16,9 @@ format:
 - **Bounds** `[From, To)`: time entries are cut to them, so a time entry
   that starts before or ends after the report counts only with its part
   inside, and is marked as cut. A running time entry counts up to now.
-  The CLI takes days, counted whole with `day_end` (see Days), or exact
-  times; by default the current month.
+  The CLI takes days, counted whole with `day_end` (see Days), exact
+  times, or a period such as `:last-month` or `:week`
+  ([cli.md](cli.md#report)); by default the current month.
 - **Include tags**: only tasks with at least one of these tags. Empty
   includes every task, also tasks without tags.
 - **Exclude tags**: from those, tasks with any of these tags are left out.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"text/template"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 // defaultShowTemplate is used when neither --template nor show_template
 // in the config is set.
 const defaultShowTemplate = `{{if not .Current}}no task is being tracked
-{{end}}{{with .Last}}{{if not .Running}}last: {{end}}{{.Name}}{{with .Tags}} [{{join . ", "}}]{{end}}
+{{end}}{{with .Last}}{{if not .Running}}last: {{end}}{{.Name}}{{with .Tags}} [{{join . ", "}}]{{end}} {{.EntryAlias}}
 started {{clock .Start}}{{if .TaskStart.Before .Start}} [first: {{clock .TaskStart}}]{{end}}, {{if .Running}}running{{else}}stopped {{clock .End}}{{end}}, total {{dur .Total}}, current {{dur .Duration}}{{end}}`
 
 const showHelp = `Prints what is being tracked with a Go text/template
@@ -35,6 +36,8 @@ Data:
 Fields of .Current and .Last:
   .Name .Tags .Comment .Status .Deleted .Deadline .TaskID   the task
   .EntryID .Annotation                                      the time entry
+  .Alias            the task's alias, "@3", for start @3
+  .EntryAlias       the time entry's alias, "@3-2", for delete @3-2
   .Start .End       time.Time in local time; .End is zero while running
   .TaskStart        time.Time the task's first time entry started; the same
                     as .Start for the task's first time entry
@@ -93,8 +96,12 @@ type showEntry struct {
 	Deleted  bool
 	Deadline *db.Date
 	TaskID   string
+	// Alias is the task's alias, "@3".
+	Alias string
 
-	EntryID    string
+	EntryID string
+	// EntryAlias is the time entry's alias, "@3-2".
+	EntryAlias string
 	Annotation string
 	// Start and End are in the local time zone; End is zero while running.
 	Start   time.Time
@@ -124,40 +131,47 @@ func showCommand(app *App) *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
-			// whole seconds, like stored times, so durations are too
-			now := app.Now().Truncate(time.Second)
-			tpl, err := showTemplate(app, c, now)
-			if err != nil {
-				return err
-			}
-			d, err := app.openDB(false)
-			if err != nil {
-				return err
-			}
-			defer d.Close()
-			data, err := newShowData(d, now)
-			if err != nil {
-				return err
-			}
-			var buf bytes.Buffer
-			if err := tpl.Execute(&buf, data); err != nil {
-				return fmt.Errorf("show template: %w", err)
-			}
-			if !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
-				buf.WriteByte('\n')
-			}
-			_, err = out(c).Write(buf.Bytes())
-			return err
+			return app.show(out(c), c.String("template"))
 		},
 	}
 }
 
+// show prints what is being tracked with the template text, or with
+// show_template or the default when it is empty. It is also what timelord
+// does without a command.
+func (app *App) show(w io.Writer, text string) error {
+	// whole seconds, like stored times, so durations are too
+	now := app.Now().Truncate(time.Second)
+	tpl, err := showTemplate(app, text, now)
+	if err != nil {
+		return err
+	}
+	d, err := app.openDB(false)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	data, err := newShowData(d, now)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := tpl.Execute(&buf, data); err != nil {
+		return fmt.Errorf("show template: %w", err)
+	}
+	if !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
+		buf.WriteByte('\n')
+	}
+	_, err = w.Write(buf.Bytes())
+	return err
+}
+
 // showTemplate parses the template from --template, then show_template
 // from the config, then the default. Empty values count as unset.
-func showTemplate(app *App, c *cli.Command, now time.Time) (*template.Template, error) {
+func showTemplate(app *App, flag string, now time.Time) (*template.Template, error) {
 	text := defaultShowTemplate
-	if t := c.String("template"); t != "" {
-		text = t
+	if flag != "" {
+		text = flag
 	} else if app.Config.ShowTemplate != "" {
 		text = app.Config.ShowTemplate
 	}
@@ -198,7 +212,13 @@ func newShowEntry(d *db.DB, e *db.TimeEntry, now time.Time) (*showEntry, error) 
 	if err != nil {
 		return nil, err
 	}
+	al, err := d.EntryAliases([]db.TimeEntry{*e}, now)
+	if err != nil {
+		return nil, err
+	}
 	s := &showEntry{
+		Alias:      db.Alias{Task: al[e.ID].Task}.String(),
+		EntryAlias: al[e.ID].String(),
 		Name:       task.Name,
 		Tags:       task.TagNames(),
 		Comment:    task.Comment,

@@ -20,9 +20,10 @@ func startCommand(app *App) *cli.Command {
 	return &cli.Command{
 		Name:      "start",
 		Usage:     "start a time entry on a task, stopping the running one",
-		ArgsUsage: "<task name> [+tag ...]",
+		ArgsUsage: "<task name> [+tag ...] | @N",
 		Description: "Uses the active task with this name and tags, or creates it.\n" +
-			"Arguments starting with + are tags, the others form the task name.\n\n" +
+			"Arguments starting with + are tags, the others form the task name.\n" +
+			"A task's alias, @3 as shown by list, stands for its name and tags.\n\n" +
 			"--from starts the time entry in the past; running time entries are\n" +
 			"stopped at that time. With --to as well, it adds a finished time entry\n" +
 			"and changes nothing else: the running time entry keeps running. The\n" +
@@ -53,15 +54,15 @@ func startCommand(app *App) *cli.Command {
 			if err != nil {
 				return err
 			}
-			name, tags, corrections := taskArgs(c.Args().Slice(), c.StringSlice("tag"))
-			for _, m := range corrections {
-				fmt.Fprintln(w, m)
-			}
 			d, err := app.openDB(true)
 			if err != nil {
 				return err
 			}
 			defer d.Close()
+			name, tags, err := startTask(w, d, c, now)
+			if err != nil {
+				return err
+			}
 			if !to.IsZero() {
 				days, err := app.days(now)
 				if err != nil {
@@ -72,6 +73,10 @@ func startCommand(app *App) *cli.Command {
 					return err
 				}
 				printFind(w, find, "added the time entry to a new task")
+				alias, err := entryAlias(d, entry, now)
+				if err != nil {
+					return err
+				}
 				task := "to " + taskLabel(find.Task)
 				switch {
 				case find.Created && find.Skipped == nil:
@@ -79,8 +84,8 @@ func startCommand(app *App) *cli.Command {
 				case find.Task.Status == db.StatusDone:
 					task = "to done task " + taskLabel(find.Task)
 				}
-				fmt.Fprintf(w, "added %s %s, %s to %s\n", timespec.FormatDuration(to.Sub(from)),
-					task, formatClock(from, now), formatClock(to, now))
+				fmt.Fprintf(w, "added %s %s, %s to %s %s\n", timespec.FormatDuration(to.Sub(from)),
+					task, formatClock(from, now), formatClock(to, now), alias)
 				return printOverlaps(w, d, entry, now)
 			}
 			at := now
@@ -97,6 +102,34 @@ func startCommand(app *App) *cli.Command {
 			return printOverlaps(w, d, &start.Entry, now)
 		},
 	}
+}
+
+// startTask returns the task name and tags from the arguments, or those of
+// the task an alias refers to (start @3).
+func startTask(w io.Writer, d *db.DB, c *cli.Command, now time.Time) (name string, tags []string, err error) {
+	args := c.Args().Slice()
+	for _, a := range args {
+		al, ok := db.ParseAlias(a)
+		if !ok {
+			continue
+		}
+		if len(args) > 1 || len(c.StringSlice("tag")) > 0 {
+			return "", nil, fmt.Errorf("the alias %s stands for a task's name and tags, so it cannot be combined with others", a)
+		}
+		if al.IsEntry() {
+			return "", nil, fmt.Errorf("%s is a time entry; start takes the alias of a task, @%d", a, al.Task)
+		}
+		task, _, err := resolveAlias(d, al, now)
+		if err != nil {
+			return "", nil, err
+		}
+		return task.Name, task.TagNames(), nil
+	}
+	name, tags, corrections := taskArgs(args, c.StringSlice("tag"))
+	for _, m := range corrections {
+		fmt.Fprintln(w, m)
+	}
+	return name, tags, nil
 }
 
 // startTimes parses --from and --to. Both are zero when not given; to is
@@ -179,7 +212,11 @@ func printStart(w io.Writer, d *db.DB, find *db.FindResult, start *db.StartResul
 	if start.Entry.Start.Before(now.Truncate(time.Second)) {
 		at = " at " + formatClock(start.Entry.Start, now)
 	}
-	fmt.Fprintf(w, "%s %s%s\n", verb, taskLabel(start.Task), at)
+	alias, err := entryAlias(d, &start.Entry, now)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s %s%s %s\n", verb, taskLabel(start.Task), at, alias)
 	return nil
 }
 
@@ -196,7 +233,11 @@ func printStopped(w io.Writer, d *db.DB, stopped []db.TimeEntry, now time.Time, 
 		if showEnd && e.End != nil && e.End.Before(now.Truncate(time.Second)) {
 			at = ", at " + formatClock(*e.End, now)
 		}
-		fmt.Fprintf(w, "stopped %s after %s%s\n", taskLabel(task), timespec.FormatDuration(entryDuration(e, now)), at)
+		alias, err := entryAlias(d, e, now)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "stopped %s after %s%s %s\n", taskLabel(task), timespec.FormatDuration(entryDuration(e, now)), at, alias)
 	}
 	return nil
 }
@@ -226,7 +267,11 @@ func printOverlaps(w io.Writer, d *db.DB, entry *db.TimeEntry, now time.Time) er
 		if e.End != nil {
 			until = "to " + formatClock(*e.End, now)
 		}
-		fmt.Fprintf(w, "overlaps time entry of %s, %s %s\n", taskLabel(task), formatClock(e.Start, now), until)
+		alias, err := entryAlias(d, e, now)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "overlaps time entry of %s, %s %s %s\n", taskLabel(task), formatClock(e.Start, now), until, alias)
 	}
 	return nil
 }

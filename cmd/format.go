@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -62,4 +63,23 @@ func entryDuration(e *db.TimeEntry, now time.Time) time.Duration {
 		return e.End.Sub(e.Start)
 	}
 	return now.Sub(e.Start)
+}
+
+// entryAlias returns a time entry's alias, "@3-2", numbering it if it
+// has none (doc/cli.md#aliases).
+func entryAlias(d *db.DB, e *db.TimeEntry, now time.Time) (string, error) {
+	m, err := d.EntryAliases([]db.TimeEntry{*e}, now)
+	if err != nil {
+		return "", err
+	}
+	return m[e.ID].String(), nil
+}
+
+// resolveAlias looks up an alias typed by the user.
+func resolveAlias(d *db.DB, al db.Alias, now time.Time) (*db.TaskInfo, *db.TimeEntry, error) {
+	task, entry, err := d.ResolveAlias(al, now)
+	if errors.Is(err, db.ErrUnknownAlias) {
+		return nil, nil, fmt.Errorf("%w; list shows the aliases of time entries and their tasks", err)
+	}
+	return task, entry, err
 }

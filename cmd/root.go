@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/XANi/go-yamlcfg"
@@ -89,6 +90,13 @@ func (app *App) command() *cli.Command {
 				Value: defaultDBFile,
 				Usage: "path to the database file; overrides db_file from config",
 			},
+		},
+		// without a command it shows what is being tracked
+		Action: func(ctx context.Context, c *cli.Command) error {
+			if c.Args().Present() {
+				return fmt.Errorf("unknown command %q, see timelord --help", c.Args().First())
+			}
+			return app.show(out(c), "")
 		},
 		Before: func(ctx context.Context, c *cli.Command) (context.Context, error) {
 			if c.Bool("debug") {
@@ -179,6 +187,22 @@ func (app *App) days(now time.Time) (db.Days, error) {
 		days.End = end
 	}
 	return days, nil
+}
+
+// weekStart is the day weeks start on: week_start from the config file,
+// Monday by default.
+func (app *App) weekStart() (time.Weekday, error) {
+	if app.Config.WeekStart == "" {
+		return time.Monday, nil
+	}
+	in := strings.ToLower(strings.TrimSpace(app.Config.WeekStart))
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		name := strings.ToLower(d.String())
+		if in == name || in == name[:3] {
+			return d, nil
+		}
+	}
+	return 0, fmt.Errorf("week_start in %s: invalid day %q, expected a day of the week such as monday", app.ConfigFile, app.Config.WeekStart)
 }
 
 // out is where a command prints its output.

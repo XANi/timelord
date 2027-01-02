@@ -22,6 +22,9 @@ type Config struct {
 	// GroupBy lists the tag prefixes reports group tasks by, in order
 	// (doc/reports.md#grouping-soft-hierarchy).
 	GroupBy []string `yaml:"group_by"`
+	// WeekStart is the day weeks start on, such as "monday" or "sun"
+	// (doc/cli.md#list); empty means Monday.
+	WeekStart string `yaml:"week_start"`
 }
 
 // DefaultConfigFile returns $XDG_CONFIG_HOME/timelord/timelord.yaml,

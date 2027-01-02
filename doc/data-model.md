@@ -23,11 +23,14 @@ Related docs:
 | **deadline** | task | Date by which the task should be done. | no |
 | **time entry** | task | One period of time spent on a task: start and end. | no |
 | **annotation** | time entry | Free text about what was done in that period: `replaced PSU`. | no |
+| **alias** | task, time entry | Short local reference for typing on the command line: `@3` for a task, `@3-2` for one of its time entries. Differs between instances. | no |
 
 Avoid synonyms:
 - "note" and "description": use comment for a task, annotation for a time
   entry,
 - "label" and "category": use tag,
+- "shortcut", "short ID", "handle" and "reference" for `@3` and `@3-2`:
+  use alias ("label" is already a tag synonym),
 - "ticket" for a task: a ticket number is a tag (`ticket:1234`),
 - "project" and "client" as entities: they are tag prefixes (`client:a`), not
   separate things,
@@ -183,6 +186,37 @@ attached to `scheduled_date`:
   wins (last-writer-wins, like any other field).
 - Not involved in task identity or deduplication. When tasks merge, time
   entries move to the surviving task and their annotations go with them.
+
+## Alias
+
+A short reference to a task or a time entry, so the command line can refer
+to one without its name and tags: `timelord list` shows the aliases, then
+`timelord start @3` or `timelord delete @3-2` uses them (see
+[cli.md](cli.md#aliases)).
+
+- **`@<n>`** is a task, **`@<n>-<m>`** one of its time entries. A task and
+  its time entries share the task's number.
+- **Local only.** Each instance numbers its own, in the `aliases` table,
+  and they are never synced, so `@3` means different tasks on different
+  instances. They are not part of any data and never appear in reports.
+- **Numbered when first shown.** A task gets the lowest free number the
+  first time any output shows it or one of its time entries; a time entry
+  gets the next number of its task. A listing numbers them in the order it
+  shows them, so a fresh `list` gives `@1`, `@2`, ... from the top.
+- **Kept while used.** A task's alias stays the same while it is shown or
+  used. After 7 days without either, its number, and its time entries'
+  numbers with it, can go to another task. An unused alias keeps working
+  until its number is actually needed.
+- A time entry moved to another task, or whose task was merged into
+  another, gets a new number under that task the next time it is shown. The
+  old alias of a merged task resolves to the task it was merged into.
+- A deleted time entry keeps its alias, so deleting it again is
+  reported rather than hitting another time entry.
+- Starting time with a task's alias is the same as typing its name and
+  tags: the rules of Starting a time entry and Adding past time apply, so a
+  done task's alias starts a new task.
+- Showing an alias writes the local table, also in commands that do not
+  otherwise write; the shown time is written at most once an hour per task.
 
 ## Normalization
 
@@ -389,8 +423,10 @@ purpose: sync may import a row before the row it refers to.
 | `task_dependencies` | id, task_id, depends_on, deleted | the tasks a waiting task waits for; id derived from `(task_id, depends_on)` |
 | `time_entries` | id, task_id, start_at, end_at, annotation, deleted | `end_at` NULL while running, no limit on running entries; UTC, whole seconds |
 | `meta` | key, value | local only: instance ID, DB schema version |
+| `aliases` | task_number, entry_number, target_id, shown_at | local only ([Alias](#alias)): a task's row has entry number 0, its time entries' rows share its task number; `shown_at` only in task rows |
 
-Go types: `Task`, `Tag`, `TaskTag`, `TaskDependency`, `TimeEntry`, plus
+Go types: `Task`, `Tag`, `TaskTag`, `TaskDependency`, `TimeEntry`,
+`StoredAlias`, plus
 `TaskInfo`, a task as the user sees it, with merges resolved and fields
 computed.
 
@@ -404,7 +440,9 @@ In `db`:
   and 7,
 - `Start(name, tags, at)` does all of them in one transaction,
 - `AddTimeEntry(name, tags, start, end, days)` adds past time, choosing the
-  task as in Which task gets past time.
+  task as in Which task gets past time,
+- `EntryAliases`, `TaskAliases` and `ResolveAlias` number and look up
+  aliases.
 
 They report what happened so the interface can tell the user: whether an
 existing task was used and with which stored spelling, whether it was

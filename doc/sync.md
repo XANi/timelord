@@ -112,7 +112,8 @@ One JSON object per line, e.g.:
   - task tag: the tag is removed from the task,
   - task dependency: the task no longer waits for that task.
 - `fields` carries only changed fields, by column name. Local-only columns
-  (`normalized_name`, `identity_key`, the `meta` table) are never synced.
+  (`normalized_name`, `identity_key`, the `meta` and `aliases` tables) are
+  never synced.
 
 ## Writing: per event logically, batched physically
 

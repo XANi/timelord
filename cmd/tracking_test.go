@@ -79,34 +79,34 @@ func TestStartStopShowContinue(t *testing.T) {
 
 	assert.Equal(t,
 		"new tag \"client:a\"\n"+
-			"started new task \"installing server\" [client:a]\n",
+			"started new task \"installing server\" [client:a] @1-1\n",
 		tc.at("10:00").ok("start", "installing", "server", "+client:a"))
 	assert.Equal(t,
-		"installing server [client:a]\n"+
+		"installing server [client:a] @1-1\n"+
 			"started 10:00, running, total 1h30m0s, current 1h30m0s\n",
 		tc.at("11:30").ok("show"))
 
 	// flags may follow the name; different spelling uses the existing task
 	assert.Equal(t,
 		"using existing task \"installing server\" [client:a]\n"+
-			"stopped \"installing server\" [client:a] after 2h0m0s\n"+
-			"started \"installing server\" [client:a]\n",
+			"stopped \"installing server\" [client:a] after 2h0m0s @1-1\n"+
+			"started \"installing server\" [client:a] @1-2\n",
 		tc.at("12:00").ok("start", "Installing", "-t", "Client: A", "Server"))
 	assert.Equal(t,
-		"stopped \"installing server\" [client:a] after 30m0s\n"+
-			"started new task \"other\"\n",
+		"stopped \"installing server\" [client:a] after 30m0s @1-2\n"+
+			"started new task \"other\" @2-1\n",
 		tc.at("12:30").ok("start", "other"))
 
-	assert.Equal(t, "stopped \"other\" after 30m0s\n", tc.at("13:00").ok("stop"))
+	assert.Equal(t, "stopped \"other\" after 30m0s @2-1\n", tc.at("13:00").ok("stop"))
 	assert.Equal(t, "nothing is running\n", tc.ok("stop"))
 	assert.Equal(t,
 		"no task is being tracked\n"+
-			"last: other\n"+
+			"last: other @2-1\n"+
 			"started 12:30, stopped 13:00, total 30m0s, current 30m0s\n",
 		tc.at("14:00").ok("show"))
 
-	assert.Equal(t, "started \"other\"\n", tc.ok("continue"))
-	assert.Equal(t, "\"other\" is already running\n", tc.ok("continue"))
+	assert.Equal(t, "started \"other\" @2-2\n", tc.ok("continue"))
+	assert.Equal(t, "\"other\" is already running @2-2\n", tc.ok("continue"))
 	assert.Equal(t, "other 1h30m0s running\n",
 		tc.at("15:00").ok("show", "--template", `{{.Last.Name}} {{dur .Last.Total}}{{if .Last.Running}} running{{end}}`))
 
@@ -120,7 +120,7 @@ func TestStartStopShowContinue(t *testing.T) {
 	})
 	assert.Equal(t,
 		"\"other\" is done, started a new task\n"+
-			"started \"other\"\n",
+			"started \"other\" @3-1\n",
 		tc.at("16:00").ok("continue"))
 	assert.Equal(t, "0s open\n",
 		tc.ok("show", "--template", "{{dur .Last.Total}} {{.Last.Status}}\n"), "total is of the new task only")
@@ -141,8 +141,8 @@ func TestStartMessages(t *testing.T) {
 		"corrected tag \"project;a\" to \"project:a\"\n"+
 			"using existing task \"TaskA\" [project:A]\n"+
 			"reopened \"TaskA\" (was stalled)\n"+
-			"stopped \"other task\" after 1h20m0s\n"+
-			"started \"TaskA\" [project:A]\n",
+			"stopped \"other task\" after 1h20m0s @2-1\n"+
+			"started \"TaskA\" [project:A] @1-2\n",
 		tc.at("11:20").ok("start", "taska", "+project;a"))
 
 	_, err := tc.run("start", "x", "+:a")
@@ -150,7 +150,7 @@ func TestStartMessages(t *testing.T) {
 	tc.ok("stop")
 	assert.Equal(t,
 		"new tag \"note:a,b\"\n"+
-			"started new task \"x\" [note:a,b]\n",
+			"started new task \"x\" [note:a,b] @3-1\n",
 		tc.ok("start", "x", "-t", "note:a,b"), "commas do not separate tags")
 }
 
@@ -174,7 +174,7 @@ func TestShowOnOtherDay(t *testing.T) {
 	tc.at("23:00").ok("start", "night")
 	tc.now = tc.now.Add(2 * time.Hour)
 	assert.Equal(t,
-		"night\n"+
+		"night @1-1\n"+
 			"started 2026-12-20 23:00, running, total 2h0m0s, current 2h0m0s\n",
 		tc.ok("show"))
 }
@@ -262,34 +262,34 @@ func TestStartFromTo(t *testing.T) {
 	// a finished time entry leaves the running one alone
 	assert.Equal(t,
 		"new tag \"b\"\n"+
-			"added 1h0m0s to new task \"past\" [b], 10:00 to 11:00\n"+
-			"overlaps time entry of \"current\" [a], 09:00 still running\n",
+			"added 1h0m0s to new task \"past\" [b], 10:00 to 11:00 @2-1\n"+
+			"overlaps time entry of \"current\" [a], 09:00 still running @1-1\n",
 		tc.at("12:00").ok("start", "--from", "10:00", "--to", "11:00", "past", "+b"))
 	assert.Equal(t, "current 09:00\n", tc.ok("show", "--template", current))
 	assert.Equal(t,
-		"added 1h0m0s to \"past\" [b], 10:30 to 11:30\n"+
-			"overlaps time entry of \"current\" [a], 09:00 still running\n"+
-			"overlaps time entry of \"past\" [b], 10:00 to 11:00\n",
+		"added 1h0m0s to \"past\" [b], 10:30 to 11:30 @2-2\n"+
+			"overlaps time entry of \"current\" [a], 09:00 still running @1-1\n"+
+			"overlaps time entry of \"past\" [b], 10:00 to 11:00 @2-1\n",
 		tc.ok("start", "past", "+b", "--from", "1h30m ago", "--to", "30m ago"))
 	assert.Equal(t,
-		"added 2h0m0s to new task \"night\", 2026-12-19 23:00 to 01:00\n",
+		"added 2h0m0s to new task \"night\", 2026-12-19 23:00 to 01:00 @3-1\n",
 		tc.ok("start", "--from", "yesterday 23:00", "--to", "2026-12-20 01:00", "night"))
 
 	// --from alone starts in the past and stops the running one then
 	assert.Equal(t,
-		"stopped \"current\" [a] after 2h45m0s\n"+
-			"started new task \"next\" at 11:45\n",
+		"stopped \"current\" [a] after 2h45m0s @1-1\n"+
+			"started new task \"next\" at 11:45 @4-1\n",
 		tc.ok("start", "--from", "11:45", "next"))
 	assert.Equal(t, "next 11:45\n", tc.ok("show", "--template", current))
 	// a running time entry that started later is stopped at its own start
 	assert.Equal(t,
-		"stopped \"next\" after 0s\n"+
-			"started new task \"again\" at 11:30\n"+
-			"overlaps time entry of \"current\" [a], 09:00 to 11:45\n",
+		"stopped \"next\" after 0s @4-1\n"+
+			"started new task \"again\" at 11:30 @5-1\n"+
+			"overlaps time entry of \"current\" [a], 09:00 to 11:45 @1-1\n",
 		tc.ok("start", "--from", "30m ago", "again"))
 	assert.Equal(t,
-		"stopped \"again\" after 1h0m0s\n"+
-			"started \"again\"\n",
+		"stopped \"again\" after 1h0m0s @5-1\n"+
+			"started \"again\" @5-2\n",
 		tc.at("12:30").ok("start", "--from", "now", "again"), "from now is a plain start")
 
 	for _, c := range []struct {
@@ -332,7 +332,7 @@ func TestStartToDoneTask(t *testing.T) {
 
 	done("report")
 	assert.Equal(t,
-		"added 1h0m0s to done task \"report\" [client:a], 03:00 to 04:00\n",
+		"added 1h0m0s to done task \"report\" [client:a], 03:00 to 04:00 @1-2\n",
 		tc.ok("start", "--from", "03:00", "--to", "04:00", "report", "+client:a"),
 		"before the day end, so the same day as the done task's time")
 
@@ -340,7 +340,7 @@ func TestStartToDoneTask(t *testing.T) {
 	out := tc.ok("start", "--from", "07:00", "--to", "08:00", "audit", "+client:a")
 	assert.Regexp(t,
 		`^"audit" is done \(\d{4}-\d\d-\d\d to 2099-06-09\), added the time entry to a new task
-added 1h0m0s to "audit" \[client:a\], 07:00 to 08:00
+added 1h0m0s to "audit" \[client:a\], 07:00 to 08:00 @3-1
 $`, out)
 
 	tc.writeConfig("day_end: 6am\n")
@@ -372,17 +372,17 @@ func TestStopInThePast(t *testing.T) {
 	}
 	assert.Equal(t, "forgotten 09:00\n", tc.ok("show", "--template", current), "errors change nothing")
 
-	assert.Equal(t, "stopped \"forgotten\" after 1h30m0s, at 10:30\n", tc.ok("stop", "--after", "1h30m"))
+	assert.Equal(t, "stopped \"forgotten\" after 1h30m0s, at 10:30 @1-1\n", tc.ok("stop", "--after", "1h30m"))
 	assert.Equal(t, "idle, last forgotten 09:00 to 10:30\n", tc.ok("show", "--template", current))
 	assert.Equal(t, "nothing is running\n", tc.ok("stop", "--after", "1h"))
 
 	tc.ok("start", "--from", "yesterday 17:00", "overnight")
-	assert.Equal(t, "stopped \"overnight\" after 1h15m0s, at 2026-12-19 18:15\n",
+	assert.Equal(t, "stopped \"overnight\" after 1h15m0s, at 2026-12-19 18:15 @2-1\n",
 		tc.ok("stop", "--to", "yesterday 18:15"))
 	tc.at("11:00").ok("start", "again")
-	assert.Equal(t, "stopped \"again\" after 1h0m0s, at 12:00\n", tc.at("13:00").ok("stop", "--to", "1h ago"))
+	assert.Equal(t, "stopped \"again\" after 1h0m0s, at 12:00 @3-1\n", tc.at("13:00").ok("stop", "--to", "1h ago"))
 	tc.ok("start", "plain")
-	assert.Equal(t, "stopped \"plain\" after 30m0s\n", tc.at("13:30").ok("stop"),
+	assert.Equal(t, "stopped \"plain\" after 30m0s @4-1\n", tc.at("13:30").ok("stop"),
 		"without options it stops now and does not say when")
 }
 
@@ -393,7 +393,7 @@ func TestShowDayFormat(t *testing.T) {
 	tpl := `{{with .Last}}{{dayfmt .Start "15:04" "Mon 2 Jan 15:04"}} to {{dayfmt .End "15:04" "Mon 2 Jan 15:04"}}` +
 		` {{isToday .Start}} {{isToday .End}}{{end}}`
 	assert.Equal(t, "Sat 19 Dec 23:30 to 00:15 false true\n", tc.ok("show", "--template", tpl))
-	assert.Equal(t, "no task is being tracked\nlast: x\nstarted 2026-12-19 23:30, stopped 00:15, total 45m0s, current 45m0s\n", tc.ok("show"))
+	assert.Equal(t, "no task is being tracked\nlast: x @1-1\nstarted 2026-12-19 23:30, stopped 00:15, total 45m0s, current 45m0s\n", tc.ok("show"))
 
 	_, err := tc.run("show", "--template", `{{with .Last}}{{dayfmt .Start "15:04"}}{{end}}`)
 	assert.ErrorContains(t, err, "wrong number of args for dayfmt")
@@ -402,14 +402,14 @@ func TestShowDayFormat(t *testing.T) {
 func TestShowTaskStart(t *testing.T) {
 	tc := newTestCLI(t)
 	tc.at("09:00").ok("start", "--from", "yesterday 15:00", "x")
-	assert.Equal(t, "x\nstarted 2026-12-19 15:00, running, total 18h0m0s, current 18h0m0s\n",
+	assert.Equal(t, "x @1-1\nstarted 2026-12-19 15:00, running, total 18h0m0s, current 18h0m0s\n",
 		tc.ok("show"), "the task's first time entry: no [first: ...]")
 	tc.ok("stop", "--to", "yesterday 16:00")
 	tc.at("10:00").ok("start", "x")
-	assert.Equal(t, "x\nstarted 10:00 [first: 2026-12-19 15:00], running, total 1h30m0s, current 30m0s\n",
+	assert.Equal(t, "x @1-2\nstarted 10:00 [first: 2026-12-19 15:00], running, total 1h30m0s, current 30m0s\n",
 		tc.at("10:30").ok("show"))
 	tc.ok("stop")
-	assert.Equal(t, "no task is being tracked\nlast: x\nstarted 10:00 [first: 2026-12-19 15:00], stopped 10:30, total 1h30m0s, current 30m0s\n",
+	assert.Equal(t, "no task is being tracked\nlast: x @1-2\nstarted 10:00 [first: 2026-12-19 15:00], stopped 10:30, total 1h30m0s, current 30m0s\n",
 		tc.ok("show"))
 	assert.Equal(t, "2026-12-19 15:00\n", tc.ok("show", "--template", `{{.Last.TaskStart.Format "2006-01-02 15:04"}}`))
 }
@@ -433,6 +433,23 @@ func TestReport(t *testing.T) {
 	assert.Equal(t, "wrote "+file+": 1 task, 1h0m0s\n", tc.ok("report", "-o", file, "--month", "2026-11"))
 	assert.Equal(t, "wrote "+file+": 3 tasks, 3h30m0s\n", tc.ok("report", "-o", file, "--from", "2026-11-30", "--to", "yesterday"))
 	assert.Equal(t, "wrote "+file+": 1 task, 1h0m0s\n", tc.ok("report", "-o", file, "--from", "2026-12-01 10:00", "--to", "2026-12-01"))
+	assert.Equal(t, "wrote "+file+": 1 task, 1h0m0s\n", tc.ok("report", ":last-month", "-o", file))
+	assert.Equal(t, "wrote "+file+": 2 tasks, 2h30m0s\n", tc.ok("report", "-o", file, ":month"))
+	f, err = excelize.OpenFile(file)
+	require.NoError(t, err)
+	v, err = f.GetCellValue(xlsx.SheetByDay, "B2")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-01 to 2026-12-31", v, "a period is reported whole")
+	require.NoError(t, f.Close())
+	tc.writeConfig("week_start: tuesday\n")
+	assert.Equal(t, "wrote "+file+": 0 tasks, 0s\n", tc.ok("report", "-o", file, ":last-week"))
+	f, err = excelize.OpenFile(file)
+	require.NoError(t, err)
+	v, err = f.GetCellValue(xlsx.SheetByDay, "B2")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-08 to 2026-12-14", v, "Tuesday to Monday")
+	require.NoError(t, f.Close())
+	tc.writeConfig("week_start: monday\n")
 	assert.Equal(t, "wrote "+file+": 2 tasks, 2h30m0s\n", tc.ok("report", "-o", file, "--group-by", "client,ticket"))
 	f, err = excelize.OpenFile(file)
 	require.NoError(t, err)
@@ -454,6 +471,10 @@ func TestReport(t *testing.T) {
 	}{
 		{[]string{"-o", "x.csv"}, `cannot write "x.csv": only .xlsx reports exist so far`},
 		{[]string{"-o", file, "--month", "2026-11", "--from", "2026-11-02"}, "--month cannot be used with --from or --to"},
+		{[]string{"-o", file, ":month", "--month", "2026-11"}, ":month cannot be used with --month, --from or --to"},
+		{[]string{"-o", file, ":month", "--from", "yesterday"}, ":month cannot be used with --month, --from or --to"},
+		{[]string{"-o", file, ":month", ":week"}, `report takes one period, got ":month :week"`},
+		{[]string{"-o", file, "month"}, `unknown period "month"`},
 		{[]string{"-o", file, "--month", "November"}, `--month: invalid month "November", expected YYYY-MM`},
 		{[]string{"-o", file, "--from", "2026-12-05", "--to", "2026-12-04"}, "--to (2026-12-05 00:00) must be later than --from (2026-12-05 00:00)"},
 		{[]string{"-o", file, "--from", "someday"}, `--from: invalid time "someday"`},
@@ -484,4 +505,17 @@ func TestReportBound(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, c.want, got.Format("2006-01-02 15:04"), "%s end=%v", c.in, c.end)
 	}
+}
+
+func TestShowIsTheDefault(t *testing.T) {
+	tc := newTestCLI(t)
+	assert.Equal(t, "no task is being tracked\n", tc.ok())
+	tc.at("09:00").ok("start", "a")
+	tc.at("10:00")
+	assert.Equal(t, tc.ok("show"), tc.ok())
+	assert.Equal(t, "a @1-1\nstarted 09:00, running, total 1h0m0s, current 1h0m0s\n", tc.ok("-d"), "global options before no command")
+	tc.writeConfig("show_template: '{{.Current.Name}}'\n")
+	assert.Equal(t, "a\n", tc.ok(), "show_template applies")
+	_, err := tc.run("stat")
+	assert.EqualError(t, err, `unknown command "stat", see timelord --help`)
 }

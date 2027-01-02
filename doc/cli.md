@@ -1,7 +1,8 @@
 # Command-line interface
 
 Status: **partly implemented.** `start`, `stop`, `continue`, `show`,
-`report` and `web` exist; the rest of the subcommands table is planned. Sync does not run
+`list`, `delete`, `report` and `web` exist; the rest of the subcommands
+table is planned. Sync does not run
 yet.
 
 Terms are defined in [data-model.md](data-model.md). Each subcommand lives
@@ -39,6 +40,33 @@ timelord start "installing server" +client:a -t "ticket: 1234"
 - An unquoted `;` ends the command in the shell, so the `;` correction only
   sees it when the tag is quoted (`"+project;a"`). In practice it matters
   most in the web UI.
+
+## Aliases
+
+Output that shows a task or a time entry gives its alias, so it can be
+referred to without typing its name and tags:
+
+```
+$ timelord list :today
+2026-12-20 Sun  3h0m0s
+@1-3  09:00-10:30  1h30m0s  installing server [client:a]
+@2-1  10:30-12:00  1h30m0s  call [client:b]
+$ timelord start @1          # start a time entry on "installing server" [client:a]
+$ timelord delete @2-1       # delete a time entry added by mistake
+```
+
+- `@3` is a task, `@3-2` one of its time entries; the first number is
+  always the task's. See [data-model.md](data-model.md#alias) for how
+  they are numbered and when a number goes to another task.
+- They are numbered on this machine only: `@3` on another machine is
+  likely another task.
+- `list` puts the alias first, so the columns line up. Everywhere else,
+  messages and `show` included, it ends the line: `started "installing
+  server" [client:a] @1-4`.
+- An argument that is `@` and a number, or two numbers joined by `-`, is an
+  alias; `@work` is an ordinary word.
+- An unknown alias is an error: `unknown alias @9; list shows the
+  aliases of time entries and their tasks`.
 
 ## Times and durations
 
@@ -80,8 +108,8 @@ tagged `project:A` existing and another task running:
 $ timelord start taska "+project;a"
 corrected tag "project;a" to "project:a"
 using existing task "TaskA" [project:A]
-stopped "other task" after 1h20m0s
-started "TaskA" [project:A]
+stopped "other task" after 1h20m0s @2-1
+started "TaskA" [project:A] @1-2
 ```
 
 | Situation | Message |
@@ -93,22 +121,25 @@ started "TaskA" [project:A]
 | Input matched a deleted task | `"TaskA" is deleted, started a new task` (with `--to`: `..., added the time entry to a new task`) |
 | Input matched a task stored with a different spelling | `using existing task "TaskA" [project:A]` |
 | Tag that did not exist before | `new tag "client:x"` |
-| Running time entry stopped by `start`, `continue` or `stop` | `stopped "<task>" after <duration>` |
-| Running time entry stopped in the past (`stop --to`, `stop --after`) | `stopped "TaskA" after 1h30m0s, at 10:30` |
+| Running time entry stopped by `start`, `continue` or `stop` | `stopped "<task>" after <duration> @2-1` |
+| Running time entry stopped in the past (`stop --to`, `stop --after`) | `stopped "TaskA" after 1h30m0s, at 10:30 @1-2` |
 | `stop --to` before the running time entry started | `--to (08:30) is before the running time entry started (09:00)` |
 | `stop --after` reaching past now | `--after 4h0m0s is in the future: the time entry started at 09:00 and has run for 3h0m0s` |
-| Time entry started on an existing task | `started "TaskA" [project:A]` |
-| Time entry started on a task created for it | `started new task "TaskA" [project:A]` |
-| Time entry started in the past (`start --from`) | `started "TaskA" [project:A] at 10:15` |
-| Finished time entry added (`start --from --to`) | `added 1h0m0s to "TaskA" [project:A], 10:00 to 11:00`, or `added ... to new task ...`, or `added ... to done task ...` |
-| The new time entry overlaps another one | `overlaps time entry of "other" [a], 09:00 to 10:30`, or `..., 09:00 still running` |
+| Time entry started on an existing task | `started "TaskA" [project:A] @1-2` |
+| Time entry started on a task created for it | `started new task "TaskA" [project:A] @1-1` |
+| Time entry started in the past (`start --from`) | `started "TaskA" [project:A] at 10:15 @1-2` |
+| Finished time entry added (`start --from --to`) | `added 1h0m0s to "TaskA" [project:A], 10:00 to 11:00 @1-3`, or `added ... to new task ...`, or `added ... to done task ...` |
+| The new time entry overlaps another one | `overlaps time entry of "other" [a], 09:00 to 10:30 @2-1`, or `..., 09:00 still running @2-1` |
 | Time given in the future | `--from "22:00" is in the future; for yesterday write "yesterday 22:00"` |
 | `stop` with nothing running | `nothing is running` |
-| `continue` with a time entry running | `"TaskA" [project:A] is already running` |
+| `continue` with a time entry running | `"TaskA" [project:A] is already running @1-2` |
+| Time entry deleted (`delete @1-2`) | `deleted time entry of "TaskA" [project:A], 10:00 to 11:00 @1-2` |
+| Task deleted (`delete @1`) | `deleted task "TaskA" [project:A] @1` |
 | Rejected tag | `invalid tag ":a": empty prefix` |
 
 Messages name a task as `"name" [tag, tag]`, leaving out the brackets when
-it has no tags. Times in messages are `15:04` on today's date and
+it has no tags. A message about a time entry ends with its
+[alias](#aliases): `stopped "name" [tag, tag] after 1h0m0s @1-2`. Times in messages are `15:04` on today's date and
 `2006-01-02 15:04` on other days; durations are in the format described in
 [Times and durations](#times-and-durations).
 
@@ -129,12 +160,14 @@ Without a terminal to ask on, the edit is refused unless `--yes` is given.
 
 | Command | Does | Writes | Status |
 |---|---|---|---|
-| `start [--from T [--to T]] <name> [tags]` | Starts a time entry, now or in the past, or adds a finished one; see below. | yes | done |
+| `start [--from T [--to T]] <name> [tags] \| @N` | Starts a time entry, now or in the past, or adds a finished one; see below. | yes | done |
 | `stop [--to T \| --after D]` | Stops the running time entries, now or in the past; see below. | yes | done |
 | `continue` | Starts a new time entry on the task of the last time entry; see below. | yes | done |
-| `show [--template T]` | Shows what is being tracked, or what was tracked last; see below. | no | done |
+| `show [--template T]` | Shows what is being tracked, or what was tracked last; see below. `timelord` without a command does the same. | no | done |
+| `list [:period \| --from D --to D]` | Lists time entries in chronological order, with their aliases; see below. | no | done |
+| `delete @N-M \| @N ...` | Deletes time entries or tasks by their aliases; see below. | yes | done |
 | `edit <task> ...` | Changes a task; may ask to confirm a merge. | yes | planned |
-| `report [--from D] [--to D] [--month M] [-t tag] [-x tag] [--group-by P] -o FILE` | Writes a report; see below. | no | done (.xlsx) |
+| `report [:period \| --from D --to D \| --month M] [-t tag] [-x tag] [--group-by P] -o FILE` | Writes a report; see below. | no | done (.xlsx) |
 | `deadlines [--days N]` | Lists overdue and upcoming deadlines; see [reports.md](reports.md#deadlines). | no | planned |
 | `sync [--rebuild \| --repair \| --republish]` | Syncs with the sync directory; see [sync.md](sync.md). | yes | planned |
 | `web` | Runs the web UI. | yes, on its own schedule | server only |
@@ -172,6 +205,11 @@ timelord start --from "yesterday 14:00" --to "yesterday 16:30" installing server
 - `--to` without `--from`, times in the future, and a `--to` that is not
   after `--from` are refused.
 - Other time entries that overlap the new one are listed.
+- A task's [alias](#aliases) instead of the name and tags,
+  `timelord start @3`, stands for that task's name and tags, so the same
+  rules apply: a done or deleted task's alias starts a new task. It
+  cannot be combined with a name or tags, and a time entry's alias
+  (`@3-2`) is refused.
 
 ## stop
 
@@ -206,6 +244,11 @@ or else the one that ended last (deleted time entries are ignored).
 
 ## show
 
+```
+timelord show
+timelord                         # the same: show is the default command
+```
+
 Shows what is being tracked, and when nothing is, what was tracked last. It
 is meant for plain CLI use and as a status line, so the output is a Go
 [text/template](https://pkg.go.dev/text/template). The template is taken
@@ -214,12 +257,19 @@ default. A newline is added when the output does not end with one, so a
 one-line template can be given without `\n`. The template runs once, also
 when there are no time entries at all.
 
+`timelord` without a command runs `show` with `show_template` or the
+default; global options such as `--db-file` can still be given. An unknown
+command is an error (`unknown command "stat", see timelord --help`), not
+`show`.
+
 Default output while tracking:
 
 ```
-installing server [client:a, urgent]
+installing server [client:a, urgent] @3-2
 started 10:20 [first: 2026-12-18 09:00], running, total 3h10m0s, current 1h5m0s
 ```
+
+`@3-2` is the time entry's [alias](#aliases), `@3` its task's.
 
 `[first: ...]` is when the task's first time entry started. It is left out
 when the time entry shown is the task's first.
@@ -229,7 +279,7 @@ entries yet):
 
 ```
 no task is being tracked
-last: installing server [client:a, urgent]
+last: installing server [client:a, urgent] @3-2
 started 10:20 [first: 2026-12-18 09:00], stopped 11:25, total 3h10m0s, current 1h5m0s
 ```
 
@@ -257,6 +307,7 @@ Fields of `.Current` and `.Last`:
 | `.Status` | Shown status, `new` included. |
 | `.Deleted` | Whether the task is deleted. |
 | `.EntryID`, `.Annotation` | The time entry. |
+| `.Alias`, `.EntryAlias` | The [aliases](#aliases) of the task, `@3`, and of the time entry, `@3-2`. |
 | `.Start`, `.End` | Go `time.Time` in the local time zone; `.End` is zero while running. |
 | `.TaskStart` | Go `time.Time`: when the task's first time entry started. Equal to `.Start` when this is the first; `{{if .TaskStart.Before .Start}}` tells them apart. |
 | `.Running` | True while the time entry runs. |
@@ -302,7 +353,7 @@ started {{dayfmt .Start "15:04" "Mon 2 Jan 15:04"}}, {{if .Running}}running{{els
 
 ### Your own time and duration formats
 
-`dur` and `clock` are only shortcuts. `.Start` and `.End` are Go
+`dur` and `clock` are only conveniences. `.Start` and `.End` are Go
 [`time.Time`](https://pkg.go.dev/time#Time) values, and `.Duration` and
 `.Total` are Go [`time.Duration`](https://pkg.go.dev/time#Duration) values,
 so a template can call their methods to format them any other way. Method
@@ -354,10 +405,68 @@ time zone. Anything else is copied as it is. The full list is in the
 
 The examples are checked by `TestShowOwnFormats` in `cmd/tracking_test.go`.
 
+## list
+
+```
+timelord list                    # this week
+timelord list :last-month
+timelord list --from 2026-12-01 --to yesterday
+```
+
+Lists time entries in chronological order, day by day, each with its
+[alias](#aliases) first:
+
+```
+2026-12-14 Mon  1h30m0s
+@2-1  09:00-10:30             1h30m0s  install [client:a]
+
+2026-12-18 Fri  2h0m0s
+@3-1  23:00-2026-12-19 01:00  2h0m0s   night
+
+2026-12-20 Sun  1h30m0s
+@4-1  09:00-now               1h30m0s  call [client:b]: about the server
+
+total 5h0m0s
+```
+
+- The period is one of `:today`, `:yesterday`, `:week`, `:last-week`,
+  `:month` and `:last-month`; this week by default. Weeks start on
+  `week_start` from the config file (`monday`, `sun`, ...; default Monday).
+- `--from` and `--to` work as in [report](#report): a day, counted whole, or
+  a time. They cannot be combined with a period; given alone, the other end
+  is this week's.
+- Days end at `day_end`, and a time entry is listed under the day it
+  started on. Its end shows the date when it is on a later day; a running
+  time entry ends in `now`.
+- A time entry overlapping the period is listed whole, also when it
+  started before it.
+- Each day shows its time, and with more than one day the total follows;
+  overlapping time counts once, as in reports.
+- The annotation follows the task after `: `.
+- Time entries of deleted tasks are left out.
+
+## delete
+
+```
+timelord delete @3-2             # a time entry
+timelord delete @3-2 @3-4 @5     # two time entries and a task
+```
+
+Deletes by [alias](#aliases), as described in
+[data-model.md](data-model.md): a time entry (`@3-2`) is hidden everywhere,
+reports included; a task (`@3`) gets its deleted flag, and reports still
+show it and its time separately.
+
+- Every alias is checked before anything is deleted: an unknown
+  alias, or something deleted already, deletes nothing.
+- Each deletion is reported, with the time entry's times.
+- There is no undelete command yet.
+
 ## report
 
 ```
 timelord report -o december.xlsx                         # this month so far
+timelord report :last-month -o november.xlsx
 timelord report --month 2026-11 -t client:a -o a.xlsx
 timelord report --from 2026-12-01 --to 2026-12-15 -t "client:*" -x client:c -o r.xlsx
 timelord report --group-by client,ticket -o r.xlsx
@@ -373,6 +482,10 @@ contains.
 - `--month YYYY-MM` is the whole month, and cannot be combined with
   `--from` or `--to`. Without any of them the report covers the current
   month up to the end of today.
+- A period, as in [list](#list) (`:today`, `:yesterday`, `:week`,
+  `:last-week`, `:month`, `:last-month`), is reported whole, so `:month`
+  includes the rest of the month. It cannot be combined with `--month`,
+  `--from` or `--to`. Weeks start on `week_start`.
 - `-t`/`--tag` keeps only tasks with any of the given tags, `-x`/`--exclude`
   then leaves out tasks with any of those. Both repeat, and `prefix:*`
   matches every tag with that prefix (see

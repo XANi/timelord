@@ -73,6 +73,23 @@ type TimeEntry struct {
 	UpdatedAt  time.Time
 }
 
+// StoredAlias is one alias (local only, doc/data-model.md#alias):
+// a task's, @TaskNumber, with EntryNumber 0, or a time entry's,
+// @TaskNumber-EntryNumber. A task and its time entries share the task
+// number, so freeing it removes them all at once. TargetID is the task or
+// time entry it was given to; a task merged into another since resolves to
+// that one.
+type StoredAlias struct {
+	TaskNumber  int    `gorm:"primaryKey;autoIncrement:false"`
+	EntryNumber int    `gorm:"primaryKey;autoIncrement:false"`
+	TargetID    string `gorm:"size:36;not null;uniqueIndex"`
+	// ShownAt is when a task's alias was last shown or used; zero in the
+	// rows of time entries.
+	ShownAt time.Time `gorm:"not null;index"`
+}
+
+func (StoredAlias) TableName() string { return "aliases" }
+
 // Meta holds instance-level settings (local only).
 type Meta struct {
 	Key   string `gorm:"primaryKey"`

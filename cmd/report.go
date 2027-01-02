@@ -22,11 +22,13 @@ func init() {
 
 func reportCommand(app *App) *cli.Command {
 	return &cli.Command{
-		Name:  "report",
-		Usage: "write a report of the time spent, as an .xlsx file",
-		Description: "Reports this month by default. --from and --to take a day (2026-12-01,\n" +
-			"today, yesterday), counted whole, or a time as in start --from; days end\n" +
-			"at day_end from the config file.\n\n" +
+		Name:      "report",
+		Usage:     "write a report of the time spent, as an .xlsx file",
+		ArgsUsage: "[" + strings.Join(periods, " | ") + "]",
+		Description: "Reports this month up to today by default. A period reports that whole\n" +
+			"period; --from and --to take a day (2026-12-01, today, yesterday),\n" +
+			"counted whole, or a time as in start --from. Days end at day_end and\n" +
+			"weeks start on week_start (monday) from the config file.\n\n" +
 			"--tag keeps the tasks with any of the given tags, --exclude then drops\n" +
 			"the tasks with any of those; \"client:*\" matches every client: tag.\n" +
 			"--group-by groups by tag prefixes, in order (config: group_by).",
@@ -61,7 +63,11 @@ func reportCommand(app *App) *cli.Command {
 			if err != nil {
 				return err
 			}
-			from, to, err := reportBounds(c, now, days)
+			weekStart, err := app.weekStart()
+			if err != nil {
+				return err
+			}
+			from, to, err := reportBounds(c, now, days, weekStart)
 			if err != nil {
 				return err
 			}
@@ -111,10 +117,18 @@ func reportCommand(app *App) *cli.Command {
 	}
 }
 
-// reportBounds returns the report's [from, to) from --month, or --from and
-// --to; this month by default.
-func reportBounds(c *cli.Command, now time.Time, days db.Days) (from, to time.Time, err error) {
+// reportBounds returns the report's [from, to) from the period argument,
+// --month, or --from and --to; this month up to the end of today by default.
+func reportBounds(c *cli.Command, now time.Time, days db.Days, weekStart time.Weekday) (from, to time.Time, err error) {
 	today := days.Of(now)
+	switch args := c.Args().Slice(); {
+	case len(args) > 1:
+		return from, to, fmt.Errorf("report takes one period, got %q", strings.Join(args, " "))
+	case len(args) == 1 && (c.IsSet("month") || c.IsSet("from") || c.IsSet("to")):
+		return from, to, fmt.Errorf("%s cannot be used with --month, --from or --to", args[0])
+	case len(args) == 1:
+		return periodBounds(args[0], now, days, weekStart)
+	}
 	if m := c.String("month"); m != "" {
 		if c.IsSet("from") || c.IsSet("to") {
 			return from, to, errors.New("--month cannot be used with --from or --to")

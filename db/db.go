@@ -92,7 +92,7 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("database schema version %d is newer than this program supports (%d), upgrade timelord", n, SchemaVersion)
 		}
 	}
-	for _, m := range []any{&Task{}, &Tag{}, &TaskTag{}, &TaskDependency{}, &TimeEntry{}} {
+	for _, m := range []any{&Task{}, &Tag{}, &TaskTag{}, &TaskDependency{}, &TimeEntry{}, &StoredAlias{}} {
 		if err := d.d.AutoMigrate(m); err != nil {
 			return fmt.Errorf("migrating %T: %w", m, err)
 		}

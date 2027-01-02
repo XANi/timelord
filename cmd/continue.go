@@ -31,12 +31,17 @@ func continueCommand(app *App) *cli.Command {
 			if err != nil {
 				return err
 			}
+			now := app.Now()
 			for _, e := range running {
 				task, err := d.GetTask(e.TaskID)
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(w, "%s is already running\n", taskLabel(task))
+				alias, err := entryAlias(d, &e, now)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(w, "%s is already running %s\n", taskLabel(task), alias)
 			}
 			if len(running) > 0 {
 				return nil
@@ -52,7 +57,6 @@ func continueCommand(app *App) *cli.Command {
 			if err != nil {
 				return err
 			}
-			now := app.Now()
 			if task.Deleted || task.Status == db.StatusDone {
 				find, start, err := d.Start(task.Name, task.TagNames(), now)
 				if err != nil {

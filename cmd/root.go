@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,6 +80,9 @@ func (app *App) command() *cli.Command {
 		Usage:                     "tracking software",
 		Version:                   opts.Version,
 		DisableSliceFlagSeparator: true,
+		// commands may be abbreviated to any unique prefix: "sh" is show
+		PrefixMatchCommands: true,
+		SuggestCommandFunc:  prefixCommand,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "debug",
@@ -94,7 +98,11 @@ func (app *App) command() *cli.Command {
 		// without a command it shows what is being tracked
 		Action: func(ctx context.Context, c *cli.Command) error {
 			if c.Args().Present() {
-				return fmt.Errorf("unknown command %q, see timelord --help", c.Args().First())
+				name := c.Args().First()
+				if matches := commandsWithPrefix(c.Commands, name); len(matches) > 1 {
+					return fmt.Errorf("ambiguous command %q: %s", name, strings.Join(matches, ", "))
+				}
+				return fmt.Errorf("unknown command %q, see timelord --help", name)
 			}
 			return app.show(out(c), "")
 		},
@@ -124,6 +132,40 @@ func (app *App) command() *cli.Command {
 		return root.Commands[i].Name < root.Commands[j].Name
 	})
 	return root
+}
+
+// prefixCommand resolves an abbreviated command: an exact name, or else a
+// prefix of exactly one command's names. Anything else is returned as it
+// is, so it stays unknown. It replaces urfave/cli's default, which picks
+// the most similar name even for a typo and could run the wrong command.
+func prefixCommand(commands []*cli.Command, provided string) string {
+	for _, c := range commands {
+		if slices.Contains(c.Names(), provided) {
+			return provided
+		}
+	}
+	if matches := commandsWithPrefix(commands, provided); len(matches) == 1 {
+		return matches[0]
+	}
+	return provided
+}
+
+// commandsWithPrefix returns the names of the commands that have a name
+// starting with prefix.
+func commandsWithPrefix(commands []*cli.Command, prefix string) []string {
+	var matches []string
+	for _, c := range commands {
+		if c.Hidden {
+			continue
+		}
+		for _, name := range c.Names() {
+			if prefix != "" && strings.HasPrefix(name, prefix) {
+				matches = append(matches, c.Name)
+				break
+			}
+		}
+	}
+	return matches
 }
 
 // loadConfig creates the config directory and loads the config file if it exists.

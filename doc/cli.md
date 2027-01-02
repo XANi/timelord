@@ -172,6 +172,14 @@ Without a terminal to ask on, the edit is refused unless `--yes` is given.
 | `sync [--rebuild \| --repair \| --republish]` | Syncs with the sync directory; see [sync.md](sync.md). | yes | planned |
 | `web` | Runs the web UI. | yes, on its own schedule | server only |
 
+Commands may be abbreviated to any prefix that matches only one of them:
+`timelord sta fix login`, `timelord sh`, `timelord l :week`. A prefix of
+several is refused with the candidates (`ambiguous command "st": start,
+stop`), and a word that is not a prefix is an unknown command; typos are
+not guessed, so a mistyped command never runs another one. In scripts and
+the `show_template` status line, write commands in full: a future command
+can make a prefix ambiguous.
+
 Every subcommand declares whether it writes. That decides when it syncs:
 commands that write always sync, read-only ones (reports, showing the running
 time entry) only when the last sync is older than the sync interval. See
